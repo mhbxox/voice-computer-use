@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Local-first Persian/English voice assistant for COSMIC/Wayland computer-use, window control and offline wake word."
 readme = "README.md"
 license = { text = "MIT" }
-authors = [{ name = "MH-Borazjani" }]
+authors = [{ name = "mhbxox" }]
 requires-python = ">=3.12"
 keywords = ["voice-assistant", "cosmic", "wayland", "pop-os", "stt", "wake-word", "tts", "atspi", "mcp"]
 dependencies = [
