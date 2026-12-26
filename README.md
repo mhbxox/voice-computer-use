@@ -1,5 +1,7 @@
 # Voice Computer-Use Assistant
 
+[![Tests](https://github.com/mhbxox/voice-computer-use/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/mhbxox/voice-computer-use/actions/workflows/tests.yml)
+
 A local-first, Persian/English voice & text assistant for **Pop!_OS 24.04 / COSMIC / Wayland**.
 It floats in a compact Skydive-style layer-shell panel, listens with a local Persian Whisper model,
 plans commands with a local qwen model or OpenCode (DeepSeek / Muse Ember), controls apps, windows,
@@ -42,13 +44,15 @@ mouse/keyboard, files, Obsidian, Telegram and Brave, and can speak replies with 
 ```bash
 # 1) system dependencies (Pop!_OS/Ubuntu)
 sudo apt update
-sudo apt install -y python3-evdev libportaudio2 libnotify-bin speech-dispatcher \
+sudo apt install -y python3-evdev python3-gi python3-gi-cairo \
+  libportaudio2 libnotify-bin speech-dispatcher speech-dispatcher-espeak-ng \
   gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gir1.2-atspi-2.0 \
   pipewire-audio-client-libraries wtype
 
 # 2) Python environment (uv)
-git clone <your-repo-url> voice-computer-use
+git clone https://github.com/mhbxox/voice-computer-use.git
 cd voice-computer-use
+uv venv --system-site-packages
 uv sync
 
 # 3) local models (examples)

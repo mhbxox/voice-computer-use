@@ -1,0 +1,41 @@
+name: Tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-evdev python3-gi python3-gi-cairo \
+            libportaudio2 libnotify-bin dbus \
+            speech-dispatcher speech-dispatcher-espeak-ng \
+            gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 gir1.2-pango-1.0 \
+            gir1.2-gtklayershell-0.1 gir1.2-atspi-2.0 \
+            xvfb libgl1 libegl1 libgomp1
+
+      - name: Create system-site-packages venv and sync deps
+        run: |
+          uv venv --system-site-packages
+          uv sync --frozen
+
+      - name: Run tests under virtual display
+        run: xvfb-run -a dbus-run-session -- uv run pytest -q
