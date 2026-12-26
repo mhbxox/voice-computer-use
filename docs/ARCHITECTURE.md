@@ -1,0 +1,157 @@
+# Architecture
+
+## High-level processes
+
+```text
++-------------------------------+        +----------------------------------+
+| systemd user: wake daemon     |        | portal daemon (persistent)       |
+| voice/wake_daemon.py          |        | execution/portal_daemon.py       |
+| openWakeWord (hey_jarvis/…)   |        | RemoteDesktop + ScreenCast       |
+| wake.sock (control)           |        | portal.sock (JSON line commands) |
++---------------+---------------+        +----------------+-----------------+
+                | wake_trigger                                | move/click/scroll/
+                v                                             | key/type/screenshot
++---------------+---------------------------------------------+-----------------+
+| floating_box.py (GTK3 + GtkLayerShell, 176x36 pill)                          |
+|  - orb state machine, reply capsule, inline entry, drag/position             |
+|  - settings panel (cards, switches, combos, actions)                         |
+|  - panel.sock server (plain toggle/state + JSON wake_trigger/state/...)      |
+|  - VAD audio capture thread, FIFO CommandQueue worker, guarded TTS worker    |
++------------------------------------+------------------------------------------+
+                                     | orchestrator.handle_text()
+                                     v
++--------------------------------------------------------------------------------+
+| voice/orchestrator.py                                                          |
+|  1. preview pending approve/deny/expiry  2. settings/doctor/mouse-keyboard     |
+|  3. model default / temporary overrides  4. rule intents                       |
+|  5. planner fallback (qwen / OpenCode)   6. conversational chat fallback       |
+|  shared memory (voice/memory.py), replies (voice/replies.py)                   |
++------+-------------------------+----------------------+------------------------+
+       |                         |                      |
+       v                         v                      v
+ execution/bridges.py     execution/cosmic_windows   diagnostics/doctor.py
+ apps/files/Obsidian/     COSMIC toplevel info +    12-check JSON report
+ Brave/OpenCode CLI       manager protocols          CLI + MCP + voice/panel
+       |
+       +-- window_snap.py / virtual_input.py  (uinput mouse/keyboard)
+       +-- execution/voice_input.py           (voice mouse/keyboard actions)
+       +-- execution/portal_client.py         (portal daemon RPC)
+       +-- execution/semantic.py + observation/atspi_worker.py (AT-SPI)
+       +-- execution/micro.py                 (optional constrained ref picker)
+```
+
+## Processes & services
+
+| Process | Entrypoint | Purpose |
+| --- | --- | --- |
+| Floating panel | `voice-panel` (`ui/floating_box.py:main`, launched by `scripts/launch_panel.sh`) | UI, audio capture, VAD, queue, TTS playback, preview pending display |
+| Portal daemon | `python -m voice_computer_use.execution.portal_daemon` (`scripts/start_portal_daemon.sh`) | Owns one persistent RemoteDesktop+ScreenCast session, socket `~/.local/state/voice-computer-use/portal.sock` |
+| Wake daemon | `voice-wake-word.service` → `python -m voice_computer_use.voice.wake_daemon` | openWakeWord always-on detection, control socket `wake.sock` |
+| MCP server | `voice-computer-use` (`server.py:main`) | MCP tools for AT-SPI/portal/windows/doctor/mouse/keyboard/etc. |
+
+## Runtime files & sockets
+
+| Path | Role |
+| --- | --- |
+| `~/.config/voice-computer-use/assistant.json` | Runtime settings (`config/settings.py`), hot-reloaded; atomic save |
+| `~/.config/voice-computer-use/planner.json` | Planner backend/model/timeout (`voice/planner.py`) |
+| `~/.local/state/voice-computer-use/panel.sock` | Panel control socket: plain `toggle`/`state` (F9 script) and JSON `wake_trigger`, `state`, `start_listening`, `reload_config`, `doctor` |
+| `~/.local/state/voice-computer-use/portal.sock` | Portal daemon RPC (`status`, `move`, `click`, `scroll`, `key`, `paste`, `type_unicode`, `shot`) |
+| `~/.local/state/voice-computer-use/wake.sock` | Wake daemon RPC (`status`, `pause`/`resume` with reason, `reload`, `shutdown`) |
+| `~/.local/state/voice-computer-use/conversation.json` | Shared conversation history (last turns across backends) |
+| `~/.local/state/voice-computer-use/recent_windows.json` | Recent window MRU for split-screen fallback |
+| `~/.local/state/voice-computer-use/doctor-latest.json` | Latest doctor JSON report |
+| `~/.local/state/voice-computer-use/portal_token.json` / `session_cast.json` | Portal restore token / stream metadata (private; do not commit) |
+| `logs/audit-YYYY-MM-DD.jsonl` (default) | Policy audit log (gitignored) |
+| `/tmp/opencode/` | Panel/portal/wake logs and temp WAV files |
+
+## Audio & command pipeline
+
+```text
+Mic 16kHz mono int16 (sounddevice, 20ms frames)
+   │
+   ├─ start via F9 / mic / wake_trigger / wake word (panel closed spawns --start-listening)
+   ▼
+VADTracker (audio_capture.py)
+   - webrtcvad + adaptive RMS noise floor
+   - initial_silence 6s, trailing silence 800ms, max_duration 20s, min_speech 250ms
+   - ignores short blips; manual stop always works
+   │ trailing silence / manual stop
+   ▼
+_finalize_frames → temp WAV → CommandQueue.submit({"wav": path})
+   │
+   ├─ continuous_listen && !tts.enabled: re-arm listening immediately (recording while actions run)
+   ▼
+CommandQueue single worker (bounded max 10 pending, active never dropped)
+   │ stt.transcribe_wav()
+   ▼
+orchestrator.handle_text(text, execute=True, on_progress)
+   │
+   ├─ preview pending/approve/deny/TTL logic
+   ├─ model override parse + execution
+   ├─ reply displayed via GLib.idle_add
+   └─ if tts.enabled: TTSWorker.speak(reply) → echo guard pauses wake/mic while speaking
+```
+
+### State machines
+
+- **Orb/panel**: `listening` (idle) → `hearing` (recording) / `thinking` (STT/plan) → `acting` (side-effect
+  boundary from `on_progress("acting")`) → `done` (transient) or `waits` (preview pending/error/entry).
+- **Recording/VAD**: idle → listening → speech detected → trailing silence or max duration → finalize/queue;
+  manual stop/cancel transitions; initial silence aborts to `Heard nothing`.
+- **Wake/echo**: wake daemon listens when enabled; panel sends `pause` reasons `recording` and `tts`;
+  daemon requires `patience_frames` consecutive scores ≥ threshold and cooldown; resumes when reasons clear.
+- **Preview**: plan → `PendingPreview` cache (TTL 120s) → approve executes cached raw command bypassing
+  preview; deny/expiry clears; unrelated text returns `preview_pending`; read-only intents bypass.
+- **Settings**: JSON atomic update + hot reload in panel tick (`assistant.json` mtime); UI switches/combos
+  call `_on_setting_switch`/`_on_setting_combo`; wake toggle calls `wake_daemon.apply_enabled`.
+
+## Modules
+
+| Module | Responsibility |
+| --- | --- |
+| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice), merge/atomic save/mtime cache |
+| `security/policy.py` | Trusted intent boundary, allow/deny policy, write path rules, kill switch `/run/user/<uid>/computer-use.kill`, audit JSONL |
+| `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
+| `voice/stt.py` | faster-whisper Persian turbo int8, CUDA/CPU fallback, WAV transcription |
+| `voice/audio_capture.py` | `VADTracker` (webrtcvad + adaptive RMS), `microphone_probe` for doctor |
+| `voice/command_queue.py` | Bounded FIFO queue + single sequential worker, cancel pending, depth callbacks |
+| `voice/wake_daemon.py` | openWakeWord daemon, model selection, control socket, panel trigger/launch, patience/cooldown |
+| `voice/tts.py` | `TTSWorker` local offline speech (Piper if configured else `spd-say`/`espeak-ng`), cancel/echo callbacks |
+| `voice/memory.py` | Shared conversation JSON history (last turns, backend-agnostic), clear, prompt formatting |
+| `voice/model_policy.py` | Allowed models (DeepSeek V4.1 Flash, Muse Ember 1.1; no DeepSeek Pro), effort policy, `auto` heuristic, per-task resolution, default persistence |
+| `voice/planner.py` | qwen/Ollama JSON planner + OpenCode CLI planner (`--format json`), schema validation, `_plan_to_command`, `chat_reply` with history + model/effort |
+| `voice/orchestrator.py` | Intent rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, planner fallback, chat fallback, memory recording |
+| `voice/replies.py` | English reply templates |
+| `execution/portal_input.py` | dbus-next portal RemoteDesktop+ScreenCast client (input), screenshot |
+| `execution/portal_daemon.py` / `portal_client.py` | Persistent portal session socket server and async client proxy |
+| `execution/protocols/` | Generated Wayland/COSMIC protocol bindings (pywayland) for toplevel info/management, workspace, foreign toplevel |
+| `execution/cosmic_windows.py` | List windows/state/geometry, activate/close/maximize/minimize/fullscreen/restore via COSMIC protocols; binds `wl_output` for geometry events; careful pywayland GC cleanup |
+| `execution/virtual_input.py` | Shared evdev/uinput `VirtualMouse` + `VirtualKeyboard` (relative move, click, combos, key map) |
+| `execution/window_snap.py` | Real titlebar drag-to-edge half-screen snap using portal `move_abs` + virtual mouse button hold |
+| `execution/voice_input.py` | Voice actions: click current/coords, scroll, move absolute/named, type Unicode text, press keys/combos; dynamic logical↔physical scaling |
+| `execution/bridges.py` | App launch/focus/close, window manage/snap, file write, Obsidian note, OpenCode CLI prompt (allowlist), Brave URL, recent window MRU |
+| `execution/semantic.py` | AT-SPI semantic click/type using ref snapshots |
+| `observation/atspi_worker.py` | AT-SPI snapshots, deterministic resolver, Telegram chat row Press action |
+| `diagnostics/doctor.py` | 12 health checks, single JSON schema, CLI `voice-doctor --json`, saves latest report |
+| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards, control socket, audio/VAD/queue/TTS integration, preview orb, drag |
+| `server.py` | FastMCP server: AT-SPI/UI tools, portal/window/doctor/mouse/keyboard tools, policy audit |
+| `scripts/` | Launch/install/F9/portal helper scripts |
+
+## COSMIC/Wayland notes
+
+- Portal RemoteDesktop pointer coordinates are physical stream pixels (1920×1080 at 125% scale); panel logical
+  coordinates are 1536×864. `window_snap.py`/`voice_input.py` derive scale dynamically from portal stream size
+  and Gdk monitor geometry (fallback 1.25).
+- COSMIC synthetic keyboard via portal/wtype ignores Ctrl/Shift modifiers; typing uses XKB Unicode keysyms and
+  shortcuts use an evdev/uinput virtual keyboard.
+- COSMIC `zcosmic_toplevel_manager_v1` supports activate/close/maximize/minimize/fullscreen but not half-screen
+  tiling; snap uses a real titlebar drag via portal move + uinput left button to left/right screen edge.
+- `cosmic_windows.py` binds a `wl_output` so geometry events arrive; pywayland proxy cycles are scrubbed on
+  session close to avoid GC segfaults.
+
+## Security model
+
+See [SECURITY.md](SECURITY.md). Only text entering the orchestrator (voice/text from trusted user) creates
+intents; screen/AT-SPI/planner outputs are data. Policy allow/deny, write roots, kill switch, audit log and
+preview confirmation add defense in depth.
