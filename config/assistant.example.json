@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "reply_language": "en",
+  "wake_word": {
+    "enabled": false,
+    "engine": "openwakeword",
+    "model": "hey_jarvis",
+    "phrase": "hey jarvis",
+    "threshold": 0.55,
+    "cooldown_s": 2.0,
+    "patience_frames": 3
+  },
+  "auto_end": {
+    "enabled": true,
+    "silence_ms": 800,
+    "initial_silence_ms": 6000,
+    "min_speech_ms": 250,
+    "max_duration_s": 20,
+    "aggressiveness": 2
+  },
+  "continuous_listen": true,
+  "queue_max": 10,
+  "tts": {
+    "enabled": false,
+    "engine": "auto",
+    "voice": "en",
+    "rate": 0.0,
+    "volume": 0.0
+  },
+  "preview": {
+    "enabled": false,
+    "timeout_s": 120
+  },
+  "mouse_keyboard_voice": {
+    "enabled": true
+  },
+  "conversation": {
+    "enabled": true,
+    "memory_turns": 2
+  },
+  "opencode": {
+    "default_model": "deepseek",
+    "default_effort": "auto"
+  },
+  "ui": {
+    "show_indicators": true
+  }
+}

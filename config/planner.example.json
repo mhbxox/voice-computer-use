@@ -1,0 +1,12 @@
+{
+  "backend": "opencode",
+  "local": {
+    "model": "qwen2.5:3b",
+    "url": "http://127.0.0.1:11434",
+    "timeout": 20.0
+  },
+  "opencode": {
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "timeout": 60.0
+  }
+}

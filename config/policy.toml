@@ -1,0 +1,26 @@
+# Computer-Use policy (phase 1 defaults). Deny-by-default for GUI snapshot of
+# credential apps; the user's own voice/text intent is the trusted channel.
+
+allow = [
+  "brave",
+  "telegram",
+  "obsidian",
+  "cosmic-edit",
+  "code",
+  "firefox",
+]
+
+hard_deny = [
+  "keepassxc",
+  "bitwarden",
+  "1password",
+  "polkit",
+  "gcr-prompter",
+  "ssh-askpass",
+  "gnome-keyring",
+  "zenity",
+]
+
+allowed_write_roots = [
+  "~/Documents/opencode",
+]
