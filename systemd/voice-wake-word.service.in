@@ -1,0 +1,16 @@
+[Unit]
+Description=Voice assistant wake-word daemon (openWakeWord offline)
+After=graphical-session.target sound.target
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_DIR@
+Environment=PYTHONPATH=@PROJECT_DIR@/src
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/voice-computer-use/wake.env
+ExecStart=@PYTHON@ -m voice_computer_use.voice.wake_daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
