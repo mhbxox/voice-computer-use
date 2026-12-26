@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Panel
+Name[fa]=دستیار صوتی
+Comment=Voice computer-use floating panel (Skydive-style)
+Exec=@PROJECT_DIR@/scripts/launch_panel.sh
+Icon=voice-computer-use
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=voice;panel;assistant;dictation;دستیار;صوتی;پنل;
+StartupNotify=false
+StartupWMClass=voice-panel
