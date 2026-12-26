@@ -1,0 +1,29 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_assistant_state(tmp_path, monkeypatch):
+    """Keep tests from reading/writing the real user config or memory."""
+    from voice_computer_use.config import settings as S
+    monkeypatch.setattr(S, "CONFIG_PATH", tmp_path / "assistant.json")
+    S._CACHE = None
+    monkeypatch.setenv("VOICE_MEMORY_PATH", str(tmp_path / "conversation.json"))
+    try:
+        from voice_computer_use.voice import orchestrator as o
+        o._PENDING_PREVIEW = None
+        o._PENDING_OVERRIDE = None
+        o.clear_pending_preview()
+    except Exception:
+        pass
+    try:
+        from voice_computer_use.voice import memory
+        memory.clear()
+    except Exception:
+        pass
+    yield
+    S._CACHE = None
