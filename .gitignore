@@ -1,0 +1,31 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+*.pyc
+build/
+dist/
+wheels/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+.env
+.venv.bak/
+
+# Runtime logs, audit data and generated artifacts
+logs/
+src/logs/
+*.log
+*.wav
+*.tmp
+.DS_Store
+
+# Local editor/OS files
+.idea/
+.vscode/
+*.swp
