@@ -9,7 +9,7 @@ Target: **Pop!_OS 24.04 LTS / COSMIC / Wayland**. The project is local-first and
 ```bash
 sudo apt update
 sudo apt install -y \
-  python3-evdev libportaudio2 libnotify-bin \
+  python3-evdev python3-gi python3-gi-cairo libportaudio2 libnotify-bin \
   speech-dispatcher speech-dispatcher-espeak-ng \
   gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 gir1.2-pango-1.0 \
   gir1.2-gtklayershell-0.1 gir1.2-atspi-2.0 \
@@ -30,10 +30,14 @@ sudo apt install -y \
 Install [uv](https://docs.astral.sh/uv/) and sync the pinned environment:
 
 ```bash
-git clone <your-repo-url> voice-computer-use
+git clone https://github.com/mhbxox/voice-computer-use.git
 cd voice-computer-use
+uv venv --system-site-packages
 uv sync
 ```
+
+`--system-site-packages` is required so the virtualenv can import system-installed PyGObject (`gi`) and
+`evdev` from the apt packages above (the local `.venv` already uses this mode).
 
 Python dependency list is in `pyproject.toml`; `uv.lock` pins exact versions. CUDA/cuBLAS/cuDNN wheels for
 `faster-whisper` are pulled through Python deps (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`); the panel launch

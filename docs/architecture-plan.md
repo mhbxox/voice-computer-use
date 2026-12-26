@@ -1,6 +1,8 @@
-# Architecture & Implementation Plan: Local Voice Computer-Use Assistant
+# Architecture & Implementation Plan (Historical Planning Record)
 
-**Repository:** `/home/mhb/Documents/opencode/voice-computer-use`  
+> Historical planning record from before implementation; see [ARCHITECTURE.md](ARCHITECTURE.md) for the implemented design and [USAGE.md](USAGE.md) for current commands.
+
+**Repository:** `voice-computer-use`  
 **Target Environment:** Pop!_OS 24.04 LTS · COSMIC Desktop (Wayland + XWayland) · Python 3.12 (`uv`) · Offline / Local-First  
 **Mode:** Plan-Only Specification (No code written; zero breaking changes to existing 176×36 pill, F9 hotkey, brain chip, portal daemon, or 41 passing tests)
 
@@ -8,7 +10,7 @@
 
 ## 0. Inspection Notes, Assumptions & Open Questions
 
-> **Environment Note:** This plan was authored without direct local shell access to `/home/mhb/Documents/opencode/voice-computer-use`. Every module path, function signature, and protocol boundary below is anchored directly to the repository layout and constraints provided in the specification. Before writing code in Phase 1, run the read-only verification commands below to confirm exact symbol names.
+> **Environment Note:** This plan was authored without direct local shell access to the repository. Every module path, function signature, and protocol boundary below is anchored to the repository layout and constraints provided in the specification. Before writing code, run the read-only verification commands below to confirm exact symbol names.
 
 ### Pre-Implementation Read-Only Verification Checklist
 - `ls -la src/voice_computer_use/{ui,voice,execution,observation}` — verify exact filenames and check for existing `config.py` / `settings.py`.
@@ -18,7 +20,7 @@
 ### Key Assumptions
 1. `panel.sock` lives in `$XDG_RUNTIME_DIR/voice-computer-use/panel.sock` (or `/run/user/$UID/...`) and accepts line-delimited JSON commands (or simple text verbs) from local clients.
 2. `launch_panel.sh` (or `voice-panel` entrypoint) already sets required `LD_LIBRARY_PATH` / environment variables for GTK3 + `GtkLayerShell` + CUDA.
-3. `/dev/uinput` is already writable by the current user (`mhb`) and `python3-evdev` is available via `--system-site-packages` (as confirmed by `window_snap.py`).
+3. `/dev/uinput` is writable by the current desktop user and `python3-evdev` is available via `--system-site-packages` (as used by `window_snap.py`).
 4. `sounddevice` (PortAudio) is used for 16 kHz mono `int16` capture, and PipeWire handles concurrent capture streams cleanly (allowing wake-word daemon and panel capture to coexist, though we still explicitly pause wake-word detection during active recording/TTS to prevent double-triggers and save CPU).
 
 ### Open Questions to Confirm Before Phase 1

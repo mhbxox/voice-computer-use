@@ -1,6 +1,7 @@
-# Phase 0 Probe — نتایج واقعی روی Pop!_OS 24.04 / COSMIC
+# Phase 0 Probe — Historical Findings on Pop!_OS 24.04 / COSMIC
 
-تاریخ تست: ۲۶ دسامبر ۲۰۲۶
+> Historical probe notes (pre-implementation). Current behavior is documented in [ARCHITECTURE.md](ARCHITECTURE.md) and [USAGE.md](USAGE.md).
+
 
 ## پورتال‌ها و پروتکل‌های Wayland
 - `org.freedesktop.portal.RemoteDesktop` ✅ با `ConnectToEIS` و همهٔ `NotifyPointer*` / `NotifyKeyboard*`
@@ -22,7 +23,7 @@
 - MohammadBeigi Persian turbo int8 (faster-whisper): WER=19.2% / CER=2.8% — هم‌ردهٔ Hex
 - generic turbo: 40% / 8.6% — رد. generic small: 66.8% — رد
 - تصمیم: ادامه با مدل فارسی فعلی (Hex)؛ اصلاح آوانگاری/واژگان در لایهٔ Planner (ماژول `stt-normalize`)، نه در vocabulary هگز (تست کردیم: روی این مدل خروجی خالی می‌ده)
-- جزئیات: `~/Documents/opencode/stt-test/`
+- جزئیات: فضای تست محلی STT (خارج از ریپو)
 
 ## میکرومدل لوکال
 - Minico-M1.1 Q4 روی RTX 2050: ‏~۲۸۷ tok/s (هر دو حالت thinking)، VRAM ‏۳۱۸MB، RAM ‏~۰.۹GB

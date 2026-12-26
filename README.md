@@ -175,6 +175,12 @@ English replies, conversation memory & cross-backend history, model policy allow
 voice mouse/keyboard dry-run & mocked execution, TTS worker, wake-word model/trigger, panel settings/queue/
 preview/TTS echo guard.
 
+- **Automated CI** runs the test suite on `ubuntu-24.04` under `xvfb-run` (see `.github/workflows/tests.yml`).
+- **Live desktop checks** (COSMIC portal input, real microphone, wake word, TTS audio, AT-SPI apps, window
+  snap, GPU STT) require a real Pop!_OS/COSMIC session and cannot be fully exercised in headless CI.
+  See the manual checklist in [docs/TESTING.md](docs/TESTING.md).
+- Full setup steps: [docs/SETUP.md](docs/SETUP.md) · Troubleshooting: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
 ## Project structure
 
 ```text
