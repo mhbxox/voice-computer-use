@@ -489,3 +489,43 @@ def test_panel_open_state_exposes_agent_session_and_cleanup_closes_it(monkeypatc
     box._cleanup_control()
     assert closed == [True]
     off.destroy()
+
+
+def test_panel_cleanup_defers_session_close_until_active_task_finishes(monkeypatch, tmp_path):
+    from voice_computer_use.voice import computer_agent as ca
+    from voice_computer_use.voice import orchestrator as orch
+
+    fb, off, box = _make_box()
+    box._control_socket_path = lambda: str(tmp_path / "panel.sock")
+
+    class _FakeQueue:
+        def __init__(self):
+            self._active = True
+            self.cleared = 0
+            self.stopped = False
+
+        def active(self):
+            return self._active
+
+        def clear_pending(self):
+            self.cleared += 1
+            return 1
+
+        def stop(self):
+            self.stopped = True
+
+    q = _FakeQueue()
+    box._cmd_queue = q
+    events = []
+    monkeypatch.setattr(orch, "cancel_current", lambda: events.append("cancel"))
+    monkeypatch.setattr(ca, "close_persistent_session",
+                        lambda delete=True: (events.append(("close", delete)), "ses_x")[1])
+    box._cleanup_control()
+    assert q.cleared == 1 and q.stopped is False
+    assert events == []  # active task not cancelled, session still alive
+    assert box._defer_session_close is True
+    q._active = False
+    box._finish_deferred_session_cleanup()
+    assert q.stopped is True and events == [("close", True)]
+    assert box._defer_session_close is False
+    off.destroy()

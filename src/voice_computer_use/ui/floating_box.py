@@ -1078,6 +1078,8 @@ class FloatingBox:
         self._tts_worker = None
         self._settings_open = False
         self._move_mode = False
+        self._defer_session_close = False
+        self._closing = False
         self._settings_suppress = False
         self._settings_mtime = settings_mod.settings_mtime()
         self._settings_tick = 0
@@ -2386,6 +2388,8 @@ class FloatingBox:
 
     def _speak_reply(self, text: str) -> None:
         try:
+            if getattr(self, "_closing", False):
+                return
             if not settings_mod.get_path("tts.enabled", False):
                 return
             w = self._ensure_tts_worker()
@@ -2636,26 +2640,42 @@ class FloatingBox:
 
     def _cleanup_control(self, *_args) -> None:
         self.recording = False
+        self._closing = True
+        active = False
         try:
-            from voice_computer_use.voice import orchestrator as _orch
-            _orch.cancel_current()
+            active = bool(self._cmd_queue.active())
         except Exception:
-            pass
+            active = bool(self.busy)
+        if active:
+            # A task is still running: let it finish with its persistent OpenCode
+            # session intact; only drop queued follow-ups and defer session deletion.
+            self._defer_session_close = True
+            try:
+                self._cmd_queue.clear_pending()
+            except Exception:
+                pass
+        else:
+            try:
+                from voice_computer_use.voice import orchestrator as _orch
+                _orch.cancel_current()
+            except Exception:
+                pass
         try:
             self._recording_id += 1
             if self._tts_worker is not None:
                 self._tts_worker.shutdown()
         except Exception:
             pass
-        try:
-            from voice_computer_use.voice import computer_agent as _ca
-            _ca.close_persistent_session(delete=True)
-        except Exception:
-            pass
-        try:
-            self._cmd_queue.stop()
-        except Exception:
-            pass
+        if not active:
+            try:
+                self._cmd_queue.stop()
+            except Exception:
+                pass
+            try:
+                from voice_computer_use.voice import computer_agent as _ca
+                _ca.close_persistent_session(delete=True)
+            except Exception:
+                pass
         try:
             if self._control_sock is not None:
                 self._control_sock.close()
@@ -2666,6 +2686,30 @@ class FloatingBox:
             os.unlink(self._control_socket_path())
         except OSError:
             pass
+
+    def _finish_deferred_session_cleanup(self) -> None:
+        """After the panel window closes, wait for an in-flight task, then delete its session."""
+        if not getattr(self, "_defer_session_close", False):
+            return
+        self._defer_session_close = False
+        try:
+            while True:
+                try:
+                    if not self._cmd_queue.active():
+                        break
+                except Exception:
+                    break
+                time.sleep(0.1)
+        finally:
+            try:
+                self._cmd_queue.stop()
+            except Exception:
+                pass
+            try:
+                from voice_computer_use.voice import computer_agent as _ca
+                _ca.close_persistent_session(delete=True)
+            except Exception:
+                pass
 
     def run(self) -> None:
         self.win.show_all()
@@ -2691,6 +2735,7 @@ class FloatingBox:
             if self._start_listening_requested or "--start-listening" in sys.argv:
                 GLib.timeout_add(350, lambda: (self._start_listening(), False)[1])
         Gtk.main()
+        self._finish_deferred_session_cleanup()
 
 
 def preview(
