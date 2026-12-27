@@ -204,7 +204,20 @@ def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
                 "detail": (stderr or stdout or "")[:300], "returncode": rc}
     content = planner._extract_opencode_text(stdout).strip()
     if not content:
-        return {"ok": False, "error_code": "VISION_EMPTY"}
+        detail = []
+        for line in (stdout or "").splitlines():
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "error" or "error" in ev:
+                detail.append(json.dumps(ev.get("error") or ev, ensure_ascii=False))
+            elif isinstance(ev.get("part"), dict) and ev["part"].get("type") in ("reasoning", "thinking"):
+                detail.append("model produced reasoning/tool events with no text answer")
+        return {"ok": False, "error_code": "VISION_EMPTY",
+                "detail": (" | ".join(dict.fromkeys(detail)) or (stderr or "")).strip()[:300]}
     return {"ok": True, "text": content, "backend": "opencode",
             "model": resolved["display"], "model_key": resolved["model_key"],
             "effort": resolved["effort"]}
@@ -220,6 +233,13 @@ def analyze_screen(question: str, image_path: str | Path, *, mode: str = "guide"
         prompt = _control_prompt(question, history, image_size, context)
     else:
         prompt = _guide_prompt(question, history, image_size)
-    return _run_opencode(prompt, image_path, model=model, effort=effort,
-                         timeout=timeout, cancel_event=cancel_event,
-                         session_id=session_id)
+    r = _run_opencode(prompt, image_path, model=model, effort=effort,
+                      timeout=timeout, cancel_event=cancel_event,
+                      session_id=session_id)
+    if (not r.get("ok") and r.get("error_code") == "VISION_EMPTY"
+            and not (cancel_event is not None and cancel_event.is_set())):
+        # Some provider runs finish with no text event; retry once before surfacing an error.
+        r = _run_opencode(prompt, image_path, model=model, effort=effort,
+                          timeout=timeout, cancel_event=cancel_event,
+                          session_id=session_id)
+    return r

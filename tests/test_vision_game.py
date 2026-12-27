@@ -187,3 +187,31 @@ def test_game_control_rejects_unsafe_key(monkeypatch):
     assert called == [] and "unsafe" in r["reply"].lower()
 
 
+
+
+def test_analyze_screen_retries_once_on_vision_empty(monkeypatch):
+    calls = []
+
+    def fake_open(prompt, image_path, **kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            return {"ok": False, "error_code": "VISION_EMPTY", "detail": "no text"}
+        return {"ok": True, "text": "ok after retry", "model": "DeepSeek V4.1 Flash (low)"}
+
+    monkeypatch.setattr(vision, "_run_opencode", fake_open)
+    r = vision.analyze_screen("چی می‌بینی؟", "/tmp/fake.png", mode="guide")
+    assert r["ok"] and r["text"] == "ok after retry" and len(calls) == 2
+
+
+def test_compound_screenshot_phrase_with_baad_routes_to_agent(monkeypatch):
+    seen = []
+    monkeypatch.setattr(o, "_should_use_computer_agent", o._should_use_computer_agent)
+    import voice_computer_use.voice.computer_agent as ca
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (seen.append(task) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "انجام شد", "actions": [], "steps": 0}))
+    q = ("برو توی مرورگر Brave بعد برو توی تب Gemini یه screenshot از تبش بگیر "
+         "بعد برو تو فولدری که screenshot رو گذاشتیم و بازش کن رو صفحه")
+    r = o.handle_text(q, execute=True)
+    assert r["intent"] == "computer_agent" and seen == [q]

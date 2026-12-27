@@ -213,8 +213,8 @@ def test_compound_screenshot_task_goes_to_general_agent_not_game_control(monkeyp
                         lambda task, **kw: (seen.append(task) or {
                             "ok": True, "intent": "computer_agent", "done": True,
                             "reply": "انجام شد", "actions": [], "steps": 0}))
-    task = ("برو توی مرورگر Brave توی تب Gemini یه screenshot بگیر و بعد برو "
-            "تو فایل منیجرم یه فایل بساز")
+    task = ("برو توی مرورگر Brave بعد برو توی تب Gemini یه screenshot از تبش بگیر "
+            "بعد برو تو فولدری که screenshot رو گذاشتیم و بازش کن رو صفحه")
     r = o.handle_text(task, execute=True)
     assert r["intent"] == "computer_agent" and seen == [task]
 

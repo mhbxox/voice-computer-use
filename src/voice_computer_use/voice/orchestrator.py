@@ -766,11 +766,16 @@ def _parse_screen_request(text: str) -> dict | None:
         if not (any(k in text for k in ("این چیه", "این چیه؟", "کاربردش", "چیه")) and _active_window_is_game()):
             return None
     control = bool(control_kw)
-    if control and any(k in low or k in text for k in (
-            "و بعد", "و سپس", "بعدش", "سپس", "and then", "then go", "then open", "then click")):
-        # Multi-step tasks that merely mention a screenshot belong to the
-        # general computer-use agent, not the short game-control loop.
-        return None
+    if control:
+        compound = (len(text) > 90
+                    or re.search(r"(?:^|\s)بعد(?:\s|$)", text) is not None
+                    or any(k in low or k in text for k in (
+                        "و بعد", "و سپس", "بعدش", "سپس", "and then", "then go",
+                        "then open", "then click", "after that")))
+        if compound:
+            # Multi-step tasks that merely mention a screenshot belong to the
+            # general computer-use agent, not the short game-control loop.
+            return None
     return {"control": control, "question": text}
 
 
