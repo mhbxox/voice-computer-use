@@ -78,6 +78,17 @@ _PREVIEW_LOCK = threading.RLock()
 _PENDING_PREVIEW: dict | None = None
 _PENDING_OVERRIDE: dict | None = None
 _OVERRIDE_LOCK = threading.RLock()
+_ACTIVE_CANCEL = threading.Event()
+
+
+def cancel_current() -> bool:
+    """Ask the active long-running task (e.g. Game Assist control loop) to stop."""
+    _ACTIVE_CANCEL.set()
+    return True
+
+
+def clear_cancel() -> None:
+    _ACTIVE_CANCEL.clear()
 
 APPROVE_TOKENS = {"yes", "y", "approve", "approved", "confirm", "confirmed", "go", "do it",
                   "proceed", "ok", "okay", "sure", "yes please", "بله", "آره", "اره",
@@ -229,6 +240,13 @@ def _summarize_preview(dry: dict, raw: str) -> str:
         return "Clear the entire conversation memory."
     if intent == "queue_cancel":
         return "Cancel pending queued commands / speaking."
+    if intent == "game_control":
+        return ("Take a screenshot, analyze it with the vision model, and control mouse/keyboard "
+                f"step-by-step to: “{dry.get('question', raw)}”.")
+    if intent == "screen_help":
+        return f"Take a screenshot and answer using the vision model: “{dry.get('question', raw)}”."
+    if intent == "move_panel":
+        return f"Move the floating panel to {dry.get('where', 'center')}."
     summary = dry.get("text") or raw
     return f"Execute command (intent={intent}): {str(summary)[:400]}"
 
@@ -459,6 +477,14 @@ def _parse_settings_command(text: str) -> dict | None:
             if any(a in low or a in text for a in aliases):
                 if not any(k in low for k in ("on", "off", "روشن", "خاموش", "فعال", "غیرفعال")):
                     return {"action": "set_wake_model", "model": model}
+    # TTS voice / language selection
+    if any(k in low or k in text for k in ("voice", "صدا", "صداپیشه", "گوینده", "زبان")):
+        if any(k in low or k in text for k in ("فارسی", "persian", " farsi", "fa ")) or low.strip() in ("fa", "voice fa"):
+            return {"action": "set_tts_voice", "voice": "fa"}
+        if any(k in low or k in text for k in ("انگلیسی", "english")) or low.strip() in ("en", "voice en"):
+            return {"action": "set_tts_voice", "voice": "en"}
+        if any(k in low or k in text for k in ("خودکار", "auto", "automatic")):
+            return {"action": "set_tts_voice", "voice": "auto"}
     # toggles
     on = any(k in low for k in (" turn on", "enable", " on", "روشن", "فعال کن", "فعالش"))
     off = any(k in low for k in ("turn off", "disable", " off", "خاموش", "غیرفعال", "غیر فعال"))
@@ -474,6 +500,9 @@ def _parse_settings_command(text: str) -> dict | None:
         ("preview.enabled", "Preview mode", ("preview", "پیش‌نمایش", "پیش نمایش", "پیشنمایش")),
         ("tts.enabled", "TTS voice", ("tts", "text to speech", "text-to-speech", "voice output", "صدا", "گفتار", "حرف بزن")),
         ("mouse_keyboard_voice.enabled", "Voice mouse/keyboard", ("mouse keyboard", "voice input", "موس و کیبورد", "کنترل صوت")),
+        ("game.screen_help_enabled", "Screen help", ("screen help", "game help", "vision help", "راهنمای بازی", "راهنمای صفحه", "اسکرین هلپ")),
+        ("game.assist_control_enabled", "Game mouse/keyboard", ("game control", "game mouse", "کنترل بازی", "کنترل موس در بازی")),
+        ("game.control_confirm", "Game control confirmation", ("control confirm", "game confirm", "تایید کنترل بازی", "تأیید کنترل بازی")),
     ]
     for path, label, kws in targets:
         if any(k in low or k in text for k in kws):
@@ -749,6 +778,264 @@ def _plan_to_command(plan: dict) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- screen help / game assist
+def _panel_control(payload: dict, timeout: float = 1.2) -> dict | None:
+    try:
+        sock_path = os.path.join(os.path.expanduser("~"), ".local", "state",
+                                 "voice-computer-use", "panel.sock")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(sock_path)
+            sock.sendall((json.dumps(payload) + "\n").encode())
+            data = sock.recv(1024).decode(errors="ignore").strip()
+            return json.loads(data) if data.startswith("{") else {"ok": True, "raw": data}
+    except Exception:
+        return None
+
+
+def _parse_panel_move_command(text: str) -> dict | None:
+    low = text.lower()
+    if "پنل" not in text and "panel" not in low:
+        return None
+    if not any(k in low or k in text for k in (
+            "ببر", "بذار", "بنداز", "move", "برو", "کن", "بشه")):
+        return None
+    where = None
+    for kws, dest in (
+        (("بالا چپ", "چپ بالا", "top left", "top-left", "upper left"), "top-left"),
+        (("بالا راست", "راست بالا", "top right", "top-right", "upper right"), "top-right"),
+        (("پایین چپ", "چپ پایین", "bottom left", "bottom-left"), "bottom-left"),
+        (("پایین راست", "راست پایین", "bottom right", "bottom-right"), "bottom-right"),
+        (("وسط", "مرکز", "center", "centre", "middle"), "center"),
+        (("چپ", "left"), "left"),
+        (("راست", "right"), "right"),
+        (("بالا", "top"), "top"),
+        (("پایین", "bottom"), "bottom"),
+    ):
+        if any(k in low or k in text for k in kws):
+            where = dest
+            break
+    if not where:
+        return None
+    return {"where": where}
+
+
+def _active_window_is_game() -> bool:
+    try:
+        act = bridges.active_window()
+    except Exception:
+        return False
+    if not act:
+        return False
+    blob = f"{act.get('app_id', '')} {act.get('title', '')}".lower()
+    return any(k in blob for k in ("bottles", "wine", "divinity", "steam", "proton", "lutris", "game"))
+
+
+def _parse_screen_request(text: str) -> dict | None:
+    low = text.lower()
+    explicit = any(k in low or k in text for k in (
+        "اسکرین شات", "اسکرین‌شات", "اسکرینشات", "screenshot", "screen shot",
+        "عکس صفحه", "از صفحه عکس", "از صفحه اسکرین", "تولتیپ", "tooltip",
+        "راهنمای بازی", "game guide", "راهنما برای بازی"))
+    tooltip_ctx = any(k in text or k in low for k in (
+        "تولتیپ", "tooltip", "این آیتم", "این مهارت", "این اسکیل", "این سلاح",
+        "این زره", "این منو", "این صفحه", "این بازی", "این چیه", "این چیه؟"))
+    help_words = any(k in low or k in text for k in (
+        "راهنمایی", "راهنما", "کمکم کن", "کمک کن", "چطور", "چجوری", "چگونه",
+        "how do i", "how to", "help me", "guide me", "توضیح بده", "explain"))
+    game_ctx = any(k in low for k in (
+        "بازی", "game", "منو", "menu", "اینونتوری", "inventory", "کرفت", "craft",
+        "اسکیل", "skill", "کوئست", "quest", "دیوینیتی", "divinity", "bottles"))
+    control_kw = any(k in low or k in text for k in (
+        "خودت", "تو برو", "برام", "برای من", "بزن روی", "کلیک کن روی", "کلیک کن برام",
+        "باز کن برام", "برو توی", "برو به", "برو داخل", "ببرم", "ببر روی",
+        "navigate", "take me", "click on", "open the", "go to", "press "))
+    if not (explicit or tooltip_ctx or (help_words and game_ctx) or (control_kw and (game_ctx or explicit or tooltip_ctx))):
+        if not (any(k in text for k in ("این چیه", "این چیه؟", "کاربردش", "چیه")) and _active_window_is_game()):
+            return None
+    control = bool(control_kw)
+    return {"control": control, "question": text}
+
+
+def _cancelled_result(intent: str, actions: list | None = None,
+                      model: str | None = None, path: str | None = None) -> dict:
+    return {"ok": False, "intent": intent, "cancelled": True,
+            "error_code": "GAME_ASSIST_CANCELLED", "reply": "Stopped.",
+            "actions": list(actions or []), "steps": len(actions or []),
+            "model": model, "screenshot": path}
+
+
+def _run_screen_help(question: str, control: bool, progress) -> dict:
+    from voice_computer_use.execution import screen_capture as sc
+    from voice_computer_use.execution import voice_input as vi
+    from voice_computer_use.voice import vision
+
+    cfg = settings_mod.load_settings(force=True)
+    gcfg = cfg.get("game", {})
+    if not bool(gcfg.get("screen_help_enabled", True)):
+        return {"ok": False, "intent": "game_control" if control else "screen_help",
+                "error_code": "SCREEN_HELP_DISABLED",
+                "reply": "Screen help is disabled in Settings."}
+    if control and not bool(gcfg.get("assist_control_enabled", True)):
+        return {"ok": False, "intent": "game_control", "error_code": "GAME_CONTROL_DISABLED",
+                "reply": "Game mouse/keyboard control is disabled in Settings."}
+
+    cancel = _ACTIVE_CANCEL
+    cancel.clear()
+
+    # screenshot
+    cap = sc.capture_screenshot()
+    if not cap.get("ok"):
+        return {"ok": False, "intent": "game_control" if control else "screen_help",
+                "error_code": cap.get("error_code", "SCREENSHOT_FAILED"),
+                "reply": f"Could not take a screenshot: {cap.get('detail') or cap.get('error_code')}"}
+    img_path = cap["path"]
+    img_w, img_h = cap.get("width") or 1920, cap.get("height") or 1080
+    model_choice = gcfg.get("model") or None
+    if str(model_choice).lower() == "auto":
+        model_choice = None
+    effort = gcfg.get("effort") or None
+    if str(effort).lower() == "auto":
+        effort = None
+    history = mem.recent(turns=2)
+    if not control:
+        r = vision.analyze_screen(question, img_path, mode="guide", history=history,
+                                  model=model_choice, effort=effort,
+                                  image_size=(img_w, img_h), timeout=120.0,
+                                  cancel_event=cancel)
+        if not r.get("ok"):
+            if r.get("error_code") == "VISION_CANCELLED":
+                return _cancelled_result("screen_help", path=img_path)
+            return {"ok": False, "intent": "screen_help", "error_code": r.get("error_code", "VISION_FAILED"),
+                    "reply": f"Screen analysis failed: {r.get('error_code')} {r.get('detail', '')}".strip()}
+        return {"ok": True, "intent": "screen_help", "read_only": True, "reply": r["text"],
+                "model": r.get("model"), "screenshot": img_path}
+
+    # control loop: bounded screenshot -> vision JSON action -> execute -> verify
+    max_steps = max(1, min(10, int(gcfg.get("max_steps", 4) or 4)))
+    delay = max(0.1, min(3.0, float(gcfg.get("action_delay_s", 0.6) or 0.6)))
+    actions: list[dict] = []
+    last_reply = ""
+    last_model = None
+    path = img_path
+    progress("acting")
+    for step in range(max_steps):
+        if cancel.is_set():
+            return _cancelled_result("game_control", actions, last_model, path)
+        if step > 0:
+            cap = sc.capture_screenshot(dest=path)
+            if not cap.get("ok"):
+                last_reply = last_reply or f"Screenshot failed: {cap.get('error_code')}"
+                break
+            path = cap["path"]
+            img_w, img_h = cap.get("width") or img_w, cap.get("height") or img_h
+        context = ""
+        if actions:
+            context = "Actions already executed: " + json.dumps(actions, ensure_ascii=False)
+        r = vision.analyze_screen(question, path, mode="control", history=history,
+                                  model=model_choice, effort=effort,
+                                  image_size=(img_w, img_h), context=context, timeout=120.0,
+                                  cancel_event=cancel)
+        if not r.get("ok"):
+            if r.get("error_code") == "VISION_CANCELLED" or cancel.is_set():
+                return _cancelled_result("game_control", actions, last_model, path)
+            last_reply = last_reply or f"Screen analysis failed: {r.get('error_code')}"
+            break
+        last_model = r.get("model")
+        act = vision.parse_action(r.get("text", ""))
+        if not act:
+            last_reply = r.get("text", "").strip()
+            break
+        action = act.get("action")
+        if action in ("done", "ask"):
+            last_reply = str(act.get("reply") or r.get("text") or "").strip()
+            break
+        if action == "wait":
+            try:
+                sec = max(0.1, min(3.0, float(act.get("seconds", 0.8))))
+            except Exception:
+                sec = 0.8
+            if cancel.wait(sec):
+                return _cancelled_result("game_control", actions, last_model, path)
+            actions.append({"action": "wait", "seconds": sec})
+            continue
+        if action in ("click", "move"):
+            try:
+                x = int(float(act.get("x")))
+                y = int(float(act.get("y")))
+            except Exception:
+                last_reply = "Model returned invalid coordinates."
+                break
+            x = max(0, min(img_w - 1, x))
+            y = max(0, min(img_h - 1, y))
+            lx, ly = sc.screenshot_to_logical(x, y, img_w, img_h)
+            why = str(act.get("why") or "")[:120]
+            if cancel.is_set():
+                return _cancelled_result("game_control", actions, last_model, path)
+            if action == "move":
+                res = vi.move(None, lx, ly)
+                actions.append({"action": "move", "x": x, "y": y, "why": why})
+            else:
+                button = str(act.get("button") or "left").lower()
+                if button not in ("left", "right", "middle"):
+                    button = "left"
+                try:
+                    clicks = max(1, min(2, int(act.get("clicks", 1))))
+                except Exception:
+                    clicks = 1
+                res = vi.click(button, clicks, lx, ly)
+                actions.append({"action": "click", "x": x, "y": y, "button": button,
+                                "clicks": clicks, "why": why})
+            pol.audit("game_control", "allowed" if res.get("ok") else "error",
+                      {"action": action, "x": x, "y": y, "why": why})
+            if not res.get("ok"):
+                last_reply = f"Input action failed: {res.get('error_code')}"
+                break
+            if cancel.wait(delay):
+                return _cancelled_result("game_control", actions, last_model, path)
+            continue
+        if action == "key":
+            key = str(act.get("key") or "").strip()
+            if not key:
+                last_reply = "Model returned empty key."
+                break
+            if len(key) > 24 or not re.fullmatch(r"[A-Za-z0-9_]+", key):
+                last_reply = "Model returned an unsafe key; stopped."
+                break
+            if cancel.is_set():
+                return _cancelled_result("game_control", actions, last_model, path)
+            res = vi.press_keys(key)
+            actions.append({"action": "key", "key": key,
+                            "why": str(act.get("why") or "")[:120]})
+            pol.audit("game_control", "allowed" if res.get("ok") else "error",
+                      {"action": "key", "key": key})
+            if not res.get("ok"):
+                last_reply = f"Input action failed: {res.get('error_code')}"
+                break
+            if cancel.wait(delay):
+                return _cancelled_result("game_control", actions, last_model, path)
+            continue
+        last_reply = str(act.get("reply") or "").strip()
+        break
+    if cancel.is_set():
+        return _cancelled_result("game_control", actions, last_model, path)
+    if not last_reply:
+        # ask model for concise wrap-up based on last screenshot
+        r = vision.analyze_screen(question + " (summarize current state and next step briefly)",
+                                  path, mode="guide", history=history,
+                                  model=model_choice, effort=effort,
+                                  image_size=(img_w, img_h), timeout=120.0,
+                                  cancel_event=cancel)
+        if not r.get("ok") and r.get("error_code") == "VISION_CANCELLED":
+            return _cancelled_result("game_control", actions, last_model, path)
+        last_reply = r.get("text") if r.get("ok") else ""
+    if not last_reply:
+        last_reply = "Done." if actions else "Could not complete the action."
+    return {"ok": True, "intent": "game_control", "reply": last_reply,
+            "actions": actions, "steps": len(actions), "model": last_model,
+            "screenshot": path}
+
+
 # ---------------------------------------------------------------- input execution
 def _execute_input_plan(plan: dict, progress) -> dict:
     intent = plan["intent"]
@@ -897,6 +1184,16 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
             _wake_daemon_apply(bool(settings_mod.get_path("wake_word.enabled", False)))
             return {"ok": True, "intent": "setting_update", "path": "wake_word.model",
                     "value": model, "reply": R("settings_updated", what=f"wake word model = {model}")}
+        if action == "set_tts_voice":
+            voice = setting_plan["voice"]
+            label = {"fa": "Persian", "en": "English", "auto": "auto"}.get(voice, voice)
+            if not execute:
+                return {"ok": True, "intent": "setting_update", "dry_run": True,
+                        "path": "tts.voice", "label": "TTS voice", "value": voice,
+                        "description": f"speech voice -> {label}", "reply": ""}
+            settings_mod.update_settings({"tts": {"voice": voice}})
+            return {"ok": True, "intent": "setting_update", "path": "tts.voice",
+                    "value": voice, "reply": R("settings_updated", what=f"TTS voice = {label}")}
         if action == "toggle":
             path, label, value = setting_plan["path"], setting_plan["label"], bool(setting_plan["value"])
             if not execute:
@@ -936,7 +1233,29 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
                 model_override = _PENDING_OVERRIDE
                 _PENDING_OVERRIDE = None
 
-    # ---- 0c) direct voice mouse/keyboard commands ----
+    # ---- 0b2) panel move commands (keyboard/voice; works while pointer captured in games) ----
+    pm = _parse_panel_move_command(text)
+    if pm:
+        if not execute:
+            return {"ok": True, "intent": "move_panel", "where": pm["where"], "dry_run": True,
+                    "reply": ""}
+        resp = _panel_control({"cmd": "move_panel", "where": pm["where"]})
+        ok = bool(resp and resp.get("ok"))
+        return {"ok": ok, "intent": "move_panel", "where": pm["where"],
+                "reply": (f"Moved panel to {pm['where'].replace('-', ' ')}." if ok
+                          else "Panel is not running.")}
+
+    # ---- 0c) screen help / game assist (vision model + optional mouse/keyboard control) ----
+    sp = _parse_screen_request(text)
+    if sp:
+        control = bool(sp["control"])
+        if not execute:
+            return {"ok": True, "intent": "game_control" if control else "screen_help",
+                    "question": sp["question"], "control": control, "dry_run": True,
+                    "read_only": not control, "reply": ""}
+        return _run_screen_help(sp["question"], control, _progress)
+
+    # ---- 0d) direct voice mouse/keyboard commands ----
     input_plan = _parse_input_plan(text)
     if input_plan:
         enabled = settings_mod.get_path("mouse_keyboard_voice.enabled", True)
@@ -1310,8 +1629,16 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
                 return res
             core_text = clean or normalized
 
-    # 3) Preview mode gating
-    if execute and not bypass_preview and settings_mod.get_path("preview.enabled", False):
+    # 3) Preview mode gating (+ per-request confirmation for Game Assist control)
+    preview_on = bool(settings_mod.get_path("preview.enabled", False))
+    need_game_confirm = False
+    if (not preview_on and execute and not bypass_preview
+            and bool(settings_mod.get_path("game.control_confirm", True))
+            and bool(settings_mod.get_path("game.screen_help_enabled", True))
+            and bool(settings_mod.get_path("game.assist_control_enabled", True))):
+        sp_dry = _parse_screen_request(core_text)
+        need_game_confirm = bool(sp_dry and sp_dry.get("control"))
+    if execute and not bypass_preview and (preview_on or need_game_confirm):
         dry = _handle_core(core_text, execute=False, allow_planner=True,
                            on_progress=None, bypass_preview=True,
                            model_override=model_override, allow_dry_planner=True,

@@ -1,0 +1,219 @@
+"""Vision helper: analyze the current screen with OpenCode models (DeepSeek / Muse Ember)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from voice_computer_use.voice import model_policy
+from voice_computer_use.voice import planner
+
+_PERSIAN_RE = re.compile(r"[\u0600-\u06FF]")
+
+
+def has_persian(text: str) -> bool:
+    return bool(_PERSIAN_RE.search(text or ""))
+
+
+def _history_block(history) -> str:
+    if not history:
+        return ""
+    if isinstance(history, str):
+        return history
+    lines = []
+    for m in history:
+        if not isinstance(m, dict):
+            continue
+        role = "User" if m.get("role") == "user" else "Assistant"
+        lines.append(f"{role}: {str(m.get('content', ''))[:600]}")
+    return "\n".join(lines[-4:])
+
+
+def _guide_prompt(question: str, history, image_size: tuple[int, int]) -> str:
+    lang = "Persian" if has_persian(question) else "English"
+    w, h = image_size
+    hist = _history_block(history)
+    return (
+        "You are a helpful game & desktop screen assistant. The attached image is the user's current screen "
+        "(it may be a game running via Bottles/Wine, a launcher, or an app; UI may be Persian/RTL translated "
+        "by AI or English).\n"
+        f"Answer in {lang}. Keep English game/UI terms in English when useful (e.g. tooltip, inventory, "
+        "quest log, AP, Source, Skill, Crafting).\n"
+        "Rules:\n"
+        "- Base your answer ONLY on what is visible in the screenshot or well-known mechanics of the visible "
+        "game; say clearly if text/object is unclear.\n"
+        "- If a tooltip/item/skill panel is visible: transcribe the key title/text briefly (if Persian, "
+        "explain meaning; keep English terms), then explain its gameplay use/effects simply. If two tooltips "
+        "are compared, explain the difference and which is better when relevant.\n"
+        "- If the user asks how to reach a menu/action: look for visible tabs/buttons/icons/top bar and give "
+        "short ordered steps with exact visible labels and likely keyboard shortcuts.\n"
+        "- If user asks what to do next: give 1-3 practical priorities.\n"
+        "- Keep it concise enough to be read aloud (about 60-140 words) unless the user asks for detail.\n"
+        f"- Screenshot pixel size: {w}x{h}.\n"
+        + (f"Conversation so far:\n{hist}\n" if hist else "")
+        + f"User question: {question}"
+    )
+
+
+def _control_prompt(question: str, history, image_size: tuple[int, int], context: str = "") -> str:
+    lang = "Persian" if has_persian(question) else "English"
+    w, h = image_size
+    hist = _history_block(history)
+    return (
+        "You are a careful desktop/game UI navigation agent controlling mouse & keyboard one step at a time. "
+        "Look at the attached screenshot. The user asked you to do something in the UI/game.\n"
+        f"Answer language for final/ask messages: {lang} (keep English game/UI terms).\n"
+        f"Screenshot pixel size: {w}x{h} (top-left is 0,0).\n"
+        + (f"Conversation so far:\n{hist}\n" if hist else "")
+        + (f"{context}\n" if context else "")
+        + f"User request: {question}\n\n"
+        "Return ONLY ONE JSON object (no markdown fences/prose) for the single next action:\n"
+        '{"action":"click","x":<int>,"y":<int>,"button":"left|right","clicks":1,"why":"short"}\n'
+        '{"action":"move","x":<int>,"y":<int>,"why":"short"}\n'
+        '{"action":"key","key":"escape|enter|tab|i|c|m|...","why":"short"}\n'
+        '{"action":"wait","seconds":0.8,"why":"short"}\n'
+        '{"action":"ask","reply":"question to user if stuck/needs confirmation"}\n'
+        '{"action":"done","reply":"final answer to user"}\n'
+        "Rules:\n"
+        "- Use coordinates relative to the screenshot pixels (the image shown). Click only visible menus/buttons/items "
+        "inside the game/app UI; never click taskbar/system/desktop or unrelated windows.\n"
+        "- Prefer keyboard navigation when pointer is not visible/locked or the target is a tab/menu reachable by keys.\n"
+        "- If the target/button is not visible, first try Escape/Tab/opening the relevant menu or ask the user.\n"
+        "- One action per response; a fresh screenshot will be taken after each action. If the goal is already "
+        "complete or you cannot proceed safely, return done/ask with a helpful message.\n"
+        "- Never invent clicks outside the screenshot bounds."
+    )
+
+
+def _extract_json_action(text: str) -> dict | None:
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*", "", raw)
+        raw = re.sub(r"\s*```$", "", raw)
+    candidates = [raw]
+    # scan for embedded JSON objects
+    for m in re.finditer(r"\{.*?\}", raw, flags=re.S):
+        candidates.append(m.group(0))
+    dec = json.JSONDecoder()
+    for idx in [i for i, ch in enumerate(raw) if ch == "{"][:8]:
+        try:
+            obj, _end = dec.raw_decode(raw[idx:])
+            candidates.append(obj)
+        except Exception:
+            continue
+    for cand in candidates:
+        try:
+            obj = json.loads(cand) if isinstance(cand, str) else cand
+        except Exception:
+            continue
+        if isinstance(obj, dict) and obj.get("action") in (
+                "click", "move", "key", "wait", "ask", "done"):
+            return obj
+    return None
+
+
+def parse_action(text: str) -> dict | None:
+    return _extract_json_action(text)
+
+
+def _stop_process(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=1.0)
+    except Exception:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=1.0)
+        except Exception:
+            pass
+
+
+def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
+                  timeout: float = 120.0, cancel_event=None) -> dict:
+    exe = shutil.which("opencode")
+    if not exe:
+        return {"ok": False, "error_code": "OPENCODE_NOT_FOUND"}
+    resolved = model_policy.resolve_task_model(model, effort, prompt)
+    cmd = [exe, "run", "--format", "json", "--model",
+           f"{resolved['model_id']}#{resolved['effort']}",
+           "--file", str(image_path), prompt]
+    out = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+    err = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+    try:
+        try:
+            proc = subprocess.Popen(cmd, cwd="/tmp", stdout=out, stderr=err,
+                                    text=True, start_new_session=True)
+        except Exception as e:
+            return {"ok": False, "error_code": "VISION_FAILED", "detail": str(e)[:200]}
+        deadline = time.monotonic() + float(timeout)
+        cancelled = False
+        timed_out = False
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                _stop_process(proc)
+                break
+            try:
+                proc.wait(timeout=0.15)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    _stop_process(proc)
+                    break
+        out.seek(0)
+        err.seek(0)
+        stdout = out.read()
+        stderr = err.read()
+        rc = proc.returncode
+    finally:
+        out.close()
+        err.close()
+    if cancelled:
+        return {"ok": False, "error_code": "VISION_CANCELLED"}
+    if timed_out:
+        return {"ok": False, "error_code": "VISION_TIMEOUT"}
+    if rc != 0:
+        return {"ok": False, "error_code": "VISION_CLI_ERROR",
+                "detail": (stderr or stdout or "")[:300], "returncode": rc}
+    content = planner._extract_opencode_text(stdout).strip()
+    if not content:
+        return {"ok": False, "error_code": "VISION_EMPTY"}
+    return {"ok": True, "text": content, "backend": "opencode",
+            "model": resolved["display"], "model_key": resolved["model_key"],
+            "effort": resolved["effort"]}
+
+
+def analyze_screen(question: str, image_path: str | Path, *, mode: str = "guide",
+                   history=None, model=None, effort=None,
+                   image_size: tuple[int, int] = (0, 0), context: str = "",
+                   timeout: float = 120.0, cancel_event=None) -> dict:
+    """Ask a vision-capable OpenCode model about the screenshot."""
+    if mode == "control":
+        prompt = _control_prompt(question, history, image_size, context)
+    else:
+        prompt = _guide_prompt(question, history, image_size)
+    return _run_opencode(prompt, image_path, model=model, effort=effort,
+                         timeout=timeout, cancel_event=cancel_event)
