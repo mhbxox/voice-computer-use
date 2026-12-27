@@ -28,5 +28,16 @@ def _isolate_assistant_state(tmp_path, monkeypatch):
         memory.clear()
     except Exception:
         pass
+    monkeypatch.setenv("VOICE_AGENT_SESSION_PATH", str(tmp_path / "agent_session.json"))
+    try:
+        from voice_computer_use.voice import computer_agent as ca
+        ca._LIFETIME_SESSION_ID = None
+    except Exception:
+        pass
     yield
     S._CACHE = None
+    try:
+        from voice_computer_use.voice import computer_agent as ca
+        ca._LIFETIME_SESSION_ID = None
+    except Exception:
+        pass

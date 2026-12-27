@@ -476,3 +476,16 @@ def test_stop_button_cancels_active_task(monkeypatch):
     box._on_stop_clicked()
     assert called == ["cancel"]
     off.destroy()
+
+
+def test_panel_open_state_exposes_agent_session_and_cleanup_closes_it(monkeypatch, tmp_path):
+    from voice_computer_use.voice import computer_agent as ca
+
+    fb, off, box = _make_box()
+    box._control_socket_path = lambda: str(tmp_path / "panel.sock")
+    closed = []
+    monkeypatch.setattr(ca, "close_persistent_session",
+                        lambda delete=True: (closed.append(delete), "ses_x")[1])
+    box._cleanup_control()
+    assert closed == [True]
+    off.destroy()

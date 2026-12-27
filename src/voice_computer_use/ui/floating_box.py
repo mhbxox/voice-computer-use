@@ -2580,11 +2580,17 @@ class FloatingBox:
                             resp = {"ok": True, "stopping": True}
                         elif cmd == "state":
                             st = "recording" if self.recording else ("busy" if self.busy else "idle")
+                            try:
+                                from voice_computer_use.voice import computer_agent as _ca
+                                agent_session = _ca.current_session_id()
+                            except Exception:
+                                agent_session = None
                             resp = {"ok": True, "state": st, "recording": bool(self.recording),
                                     "busy": bool(self.busy), "queue": int(self._queue_depth),
                                     "tts_speaking": bool(self._tts_speaking),
                                     "move_mode": bool(self._move_mode),
-                                    "pos": [int(self._cur_ml), int(self._cur_mt)]}
+                                    "pos": [int(self._cur_ml), int(self._cur_mt)],
+                                    "agent_session": agent_session}
                         else:
                             resp = {"ok": False, "error": f"unknown cmd {cmd}"}
                         conn.sendall((json.dumps(resp) + "\n").encode())
@@ -2631,9 +2637,19 @@ class FloatingBox:
     def _cleanup_control(self, *_args) -> None:
         self.recording = False
         try:
+            from voice_computer_use.voice import orchestrator as _orch
+            _orch.cancel_current()
+        except Exception:
+            pass
+        try:
             self._recording_id += 1
             if self._tts_worker is not None:
                 self._tts_worker.shutdown()
+        except Exception:
+            pass
+        try:
+            from voice_computer_use.voice import computer_agent as _ca
+            _ca.close_persistent_session(delete=True)
         except Exception:
             pass
         try:
@@ -2658,6 +2674,12 @@ class FloatingBox:
         self.reply_holder.set_visible(False)
         self.settings_holder.set_visible(False)
         if self._owns_window:
+            try:
+                from voice_computer_use.voice import computer_agent as _ca
+                sid = _ca.open_persistent_session()
+                _debug(f"agent session opened: {sid}")
+            except Exception as e:
+                _debug(f"agent session open failed: {e}")
             self._start_control_server()
             try:
                 cfg = settings_mod.load_settings(force=True)

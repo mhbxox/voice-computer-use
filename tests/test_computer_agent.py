@@ -1,3 +1,5 @@
+import json
+
 from voice_computer_use.config import settings as S
 from voice_computer_use.execution import bridges, screen_capture, voice_input
 from voice_computer_use.voice import computer_agent as ca
@@ -326,3 +328,48 @@ def test_agent_batch_stops_on_error_and_replans_without_rest(monkeypatch):
     assert len(res["actions"]) == 1 and res["actions"][0]["observation"].startswith("error")
     assert len(model_calls) == 2
     assert model_calls[0]["kw"]["session_id"] == model_calls[1]["kw"]["session_id"]
+
+
+def test_persistent_session_lifecycle_and_stale_cleanup(monkeypatch, tmp_path):
+    deleted = []
+    monkeypatch.setattr(ca, "_delete_opencode_session",
+                        lambda sid: (deleted.append(sid), True)[1])
+    state = tmp_path / "agent_session.json"
+    monkeypatch.setenv("VOICE_AGENT_SESSION_PATH", str(state))
+    # a stale session from a dead previous panel process is cleaned on open
+    state.write_text(json.dumps({"session_id": "ses_stale_old", "pid": 9999999}))
+    sid = ca.open_persistent_session()
+    assert sid.startswith("ses_vcu_") and sid != "ses_stale_old"
+    assert deleted == ["ses_stale_old"]
+    assert json.loads(state.read_text())["session_id"] == sid
+    assert ca.open_persistent_session() == sid  # idempotent while panel open
+    assert ca.current_session_id() == sid
+    assert ca.get_or_create_session_id() == sid
+    closed = ca.close_persistent_session(delete=True)
+    assert closed == sid and ca.current_session_id() is None
+    assert deleted[-1] == sid and not state.exists()
+    sid2 = ca.open_persistent_session()
+    assert sid2 != sid
+
+
+def test_agent_tasks_share_one_panel_session_until_closed(monkeypatch, tmp_path):
+    state = tmp_path / "agent_session.json"
+    monkeypatch.setenv("VOICE_AGENT_SESSION_PATH", str(state))
+    deleted = []
+    monkeypatch.setattr(ca, "_delete_opencode_session",
+                        lambda sid: (deleted.append(sid), True)[1])
+    sid = ca.open_persistent_session()
+    responses = iter([
+        '{"action":"done","reply":"اول"}',
+        '{"action":"done","reply":"دوم"}',
+    ])
+    shots, calls, model_calls = _setup_agent_mocks(monkeypatch, responses)
+    r1 = ca.run_computer_agent("تسک اول")
+    r2 = ca.run_computer_agent("تسک دوم")
+    assert r1["reply"] == "اول" and r2["reply"] == "دوم"
+    assert len(model_calls) == 2
+    assert model_calls[0]["kw"]["session_id"] == sid
+    assert model_calls[1]["kw"]["session_id"] == sid  # same session across tasks
+    assert "new task" in model_calls[1]["prompt"].lower()
+    ca.close_persistent_session(delete=True)
+    assert deleted == [sid] and not state.exists()

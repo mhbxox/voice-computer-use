@@ -3,13 +3,18 @@
 Every free-form request that isn't handled by a fast rule goes here:
 screenshot -> vision model (OpenCode DeepSeek/Muse) -> one JSON action or a
 short action batch -> portal/uinput execution -> fresh screenshot -> repeat.
-Uses a persistent OpenCode session per task and batches predictable steps to
-cut round-trips (the main latency source with CLI vision models).
+Uses ONE persistent OpenCode session for the whole panel lifetime (opened on
+panel start, shared across tasks, deleted when the panel closes) and batches
+predictable steps to cut round-trips (the main latency source with CLI vision models).
 """
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -18,6 +23,130 @@ from voice_computer_use.config import settings as S
 from voice_computer_use.security import policy as pol
 from voice_computer_use.voice import memory as mem
 from voice_computer_use.voice import vision
+
+_SESSION_LOCK = threading.RLock()
+_LIFETIME_SESSION_ID: str | None = None
+
+
+def _new_session_id() -> str:
+    return f"ses_vcu_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
+
+
+def _session_state_path() -> Path:
+    env = os.environ.get("VOICE_AGENT_SESSION_PATH")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".local" / "state" / "voice-computer-use" / "agent_session.json"
+
+
+def _read_session_state() -> dict | None:
+    try:
+        data = json.loads(_session_state_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _write_session_state(session_id: str) -> None:
+    try:
+        path = _session_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"session_id": session_id, "pid": os.getpid(),
+                                   "created": time.time()}), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def _delete_opencode_session(session_id: str | None) -> bool:
+    if not session_id:
+        return False
+    exe = shutil.which("opencode")
+    if not exe:
+        return False
+    try:
+        r = subprocess.run([exe, "session", "delete", str(session_id)],
+                           capture_output=True, text=True, timeout=4)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def current_session_id() -> str | None:
+    with _SESSION_LOCK:
+        return _LIFETIME_SESSION_ID
+
+
+def open_persistent_session() -> str:
+    """Open (bind) the single panel-lifetime OpenCode session. Idempotent.
+
+    A stale session recorded by a previous panel process that no longer exists
+    is deleted on startup so sessions never accumulate.
+    """
+    global _LIFETIME_SESSION_ID
+    with _SESSION_LOCK:
+        if _LIFETIME_SESSION_ID:
+            return _LIFETIME_SESSION_ID
+        stale = _read_session_state()
+        if stale and stale.get("session_id"):
+            old_pid = stale.get("pid")
+            alive = False
+            if old_pid:
+                try:
+                    os.kill(int(old_pid), 0)
+                    alive = True
+                except Exception:
+                    alive = False
+            if not alive:
+                _delete_opencode_session(str(stale.get("session_id")))
+        sid = _new_session_id()
+        _LIFETIME_SESSION_ID = sid
+        _write_session_state(sid)
+        return sid
+
+
+def get_or_create_session_id() -> str:
+    """Return the panel-lifetime session; lazily allocate for headless/test use."""
+    global _LIFETIME_SESSION_ID
+    with _SESSION_LOCK:
+        if _LIFETIME_SESSION_ID:
+            return _LIFETIME_SESSION_ID
+        _LIFETIME_SESSION_ID = _new_session_id()
+        return _LIFETIME_SESSION_ID
+
+
+def renew_persistent_session(old_id: str | None = None) -> str:
+    """Replace the lifetime session (e.g. if OpenCode reports it stale)."""
+    global _LIFETIME_SESSION_ID
+    with _SESSION_LOCK:
+        sid = _new_session_id()
+        _LIFETIME_SESSION_ID = sid
+        if _session_state_path().exists() or old_id:
+            _write_session_state(sid)
+        if old_id and old_id != sid:
+            _delete_opencode_session(old_id)
+        return sid
+
+
+def close_persistent_session(delete: bool = True) -> str | None:
+    """Close the panel-lifetime session and delete it from OpenCode."""
+    global _LIFETIME_SESSION_ID
+    with _SESSION_LOCK:
+        sid = _LIFETIME_SESSION_ID
+        _LIFETIME_SESSION_ID = None
+        try:
+            path = _session_state_path()
+            if path.exists():
+                data = _read_session_state() or {}
+                if not sid or data.get("session_id") in (None, sid):
+                    path.unlink()
+        except Exception:
+            pass
+    if delete and sid:
+        _delete_opencode_session(sid)
+    return sid
+
 
 AGENT_ACTIONS = {
     "click", "move", "drag", "type", "key", "hotkey", "scroll",
@@ -89,7 +218,9 @@ def system_prompt(task: str, image_size: tuple[int, int], active: dict | None = 
         "You see the current screen in the attached screenshot and you control the real mouse and "
         "keyboard to complete ANY task the user asks, across any app, step by step like a human operator. "
         "Do not ask the user to perform steps you can do yourself with clicks/keys/typing.\n"
-        f"User-facing messages (ask/done) must be in {lang}; keep JSON field and action names English.\n\n"
+        f"User-facing messages (ask/done) must be in {lang}; keep JSON field and action names English. "
+        "This is one long-lived assistant session for a new task: focus on the latest User request and "
+        "ignore earlier unrelated tasks unless the user refers to them.\n\n"
         f"User request:\n{task}\n"
         + extra
         + (f"Active window: {win}\n" if win else "Active window: unknown\n")
@@ -445,9 +576,8 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
     limit = start_count + max_steps
     last_model = None
     path = None
-    session_id = f"ses_vcu_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
+    session_id = get_or_create_session_id()
     full_prompt = True
-    is_continuation = bool(start_count)
     last_new_actions: list[dict] = []
     consecutive_errors = 0
     _progress("acting")
@@ -480,9 +610,6 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
         if full_prompt:
             prompt = system_prompt(task, (img_w, img_h), active, history, actions,
                                    extra_context=extra_context)
-            # On a continuation after ask/max-steps use a fresh full-context session.
-            if is_continuation and not last_new_actions and len(actions) == start_count:
-                session_id = f"ses_vcu_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
             sid = session_id
         else:
             prompt = _followup_prompt(img_w, img_h, active, last_new_actions, actions)
@@ -492,8 +619,9 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
                                  session_id=sid)
         if (not r.get("ok") and not full_prompt
                 and r.get("error_code") in ("VISION_CLI_ERROR", "VISION_EMPTY")):
-            # Session continuation failed (e.g. stale session): fall back to full prompt + new session.
-            session_id = f"ses_vcu_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
+            # Session continuation failed (e.g. stale session): rotate the lifetime session
+            # and retry with a full prompt.
+            session_id = renew_persistent_session(session_id)
             prompt = system_prompt(task, (img_w, img_h), active, history, actions,
                                    extra_context=extra_context)
             r = vision._run_opencode(prompt, path, model=model_choice, effort=effort,
