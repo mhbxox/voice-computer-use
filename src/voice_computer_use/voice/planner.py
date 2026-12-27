@@ -361,10 +361,12 @@ def _plan_opencode(text: str, cfg: dict, timeout: float | None = None,
         resolved = None
     if resolved:
         model = resolved["model_id"]
-        effort_val = resolved["effort"]
+        # Command execution should use the lowest (fastest) effort unless the user
+        # explicitly overrode effort for this task.
+        effort_val = effort or "low"
     else:
         model = model or oc.get("model") or DEFAULT_CONFIG["opencode"]["model"]
-        effort_val = None
+        effort_val = effort or "low"
     exe = shutil.which("opencode")
     if not exe:
         return None

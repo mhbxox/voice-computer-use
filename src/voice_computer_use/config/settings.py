@@ -68,7 +68,7 @@ DEFAULT_SETTINGS: dict = {
         "max_steps": 4,
         "action_delay_s": 0.6,
         "model": "auto",
-        "effort": "auto",
+        "effort": "low",
     },
     "conversation": {
         "enabled": True,

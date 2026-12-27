@@ -92,3 +92,36 @@ def test_window_plan_validation_and_mapping():
     assert "دو نیم" in _plan_to_command({"intent": "window_split", "left_app": None, "right_app": None})
     c = _plan_to_command({"intent": "window_split", "left_app": "vscode", "right_app": "telegram"})
     assert "وی اس کد" in c and "تلگرام" in c and "سمت چپ" in c and "سمت راست" in c
+
+
+def test_opencode_planner_uses_low_effort_for_execution(monkeypatch):
+    cfg = json.loads(json.dumps(planner.DEFAULT_CONFIG))
+    cfg["opencode"]["model"] = "opencode-go/deepseek-v4.1-flash"
+    seen = {}
+
+    class R:
+        returncode = 0
+        stdout = json.dumps({"type": "text", "part": {"type": "text",
+                            "text": '{"intent":"app_launch","app":"telegram"}'}})
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return R()
+
+    monkeypatch.setattr(planner.subprocess, "run", fake_run)
+    plan = planner._plan_opencode("تلگرام رو باز کن", cfg, timeout=5)
+    assert plan and plan["intent"] == "app_launch"
+    mi = seen["cmd"].index("--model")
+    assert seen["cmd"][mi + 1] == "opencode-go/deepseek-v4.1-flash#low"
+    # explicit per-task effort override is still honored
+    seen.clear()
+    planner._plan_opencode("تلگرام رو باز کن", cfg, timeout=5, effort="high")
+    mi = seen["cmd"].index("--model")
+    assert seen["cmd"][mi + 1] == "opencode-go/deepseek-v4.1-flash#high"
+
+
+def test_execution_effort_defaults_to_low():
+    from voice_computer_use.config import settings as S
+    assert S.DEFAULT_SETTINGS["agent"]["effort"] == "low"
+    assert S.DEFAULT_SETTINGS["game"]["effort"] == "low"
