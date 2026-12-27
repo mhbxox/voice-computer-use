@@ -11,7 +11,11 @@ from pathlib import Path
 MODEL_ID = os.environ.get("STT_MODEL", "MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8")
 INITIAL_PROMPT = (
     "اوپن کد، ابسیدین، بریو، جمینی، کلود، تلگرام، وی اس کد، افورت، پرامپت، سشن، "
-    "OpenCode, Obsidian, Brave, Gemini, Claude, effort, prompt, session, model"
+    "تولتیپ، اینونتوری، کوئست لاگ، اسکیل، کرافتینگ، سورس، اکشن پوینت، ژورنال، "
+    "OpenCode, Obsidian, Brave, Gemini, Claude, effort, prompt, session, model, "
+    "tooltip, inventory, quest log, crafting, skill, skills, source, AP, action points, "
+    "journal, map, Bottles, Steam, menu, settings, load, save, dialogue, trade, recipe, "
+    "item, weapon, armor, Divinity Original Sin 2, Fort Joy, Kalias, tooltips"
 )
 
 _model = None
@@ -37,14 +41,15 @@ def _do_transcribe(m, path, language):
     return text, (info.language if info else language)
 
 
-def transcribe_wav(path: str | Path, language: str = "fa") -> dict:
+def transcribe_wav(path: str | Path, language: str | None = "fa") -> dict:
     t0 = time.time()
+    lang_arg = None if language in (None, "", "auto") else language
     try:
-        text, lang = _do_transcribe(_load("cuda"), path, language)
+        text, lang = _do_transcribe(_load("cuda"), path, lang_arg)
         device = "cuda"
     except Exception:
         # GPU busy/OOM (e.g. another model loaded): fall back to CPU int8
-        text, lang = _do_transcribe(_load("cpu"), path, language)
+        text, lang = _do_transcribe(_load("cpu"), path, lang_arg)
         device = "cpu"
     return {"ok": bool(text), "text": text, "language": lang, "device": device,
             "latency_s": round(time.time() - t0, 2), "model": MODEL_ID}
