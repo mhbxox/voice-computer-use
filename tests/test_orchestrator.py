@@ -42,7 +42,8 @@ def test_web_search_query_extraction():
     assert r["intent"] == "web_search" and r["query"] == "آب و هوا"
 
 
-def test_obsidian_note_vs_launch():
+def test_obsidian_note_vs_launch(monkeypatch, tmp_path):
+    monkeypatch.setenv("OBSIDIAN_VAULT", str(tmp_path / "Documents/programming"))
     r = dry("توی ابسیدین یه نوت بساز با تایتل تست")
     assert r["intent"] == "obsidian_create_note" and r["title"] == "تست"
     assert r["vault"].endswith("/Documents/programming")

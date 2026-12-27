@@ -7,6 +7,7 @@ import datetime
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -46,17 +47,42 @@ def _check_portal() -> tuple[str, str, list[str]]:
 
 
 def _check_atspi() -> tuple[str, str, list[str]]:
+    # Run in a child process: libatspi/dbind can call g_error() (SIGTRAP) when
+    # the accessibility bus or gsettings-desktop-schemas is missing, which must
+    # never crash the doctor or the test suite.
+    code = (
+        "import json\n"
+        "try:\n"
+        " import gi\n"
+        " gi.require_version('Atspi', '2.0')\n"
+        " from gi.repository import Atspi\n"
+        " n = Atspi.get_desktop(0).get_child_count()\n"
+        " print(json.dumps({'ok': True, 'n': int(n)}))\n"
+        "except Exception as e:\n"
+        " print(json.dumps({'ok': False, 'err': type(e).__name__ + ': ' + str(e)}))\n"
+    )
     try:
-        import gi
-        gi.require_version("Atspi", "2.0")
-        from gi.repository import Atspi
-        d = Atspi.get_desktop(0)
-        n = d.get_child_count()
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                           text=True, timeout=6)
+    except subprocess.TimeoutExpired:
+        return "fail", "AT-SPI probe timed out", []
+    except Exception as e:
+        return "fail", f"AT-SPI unavailable: {type(e).__name__}: {e}", []
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout or "").strip().splitlines()
+        tail = detail[-1] if detail else f"exit {r.returncode}"
+        return "fail", f"AT-SPI probe failed (exit {r.returncode}): {tail[:160]}", []
+    lines = (r.stdout or "").strip().splitlines()
+    try:
+        data = json.loads(lines[-1]) if lines else {}
+    except Exception:
+        data = {}
+    if data.get("ok"):
+        n = int(data.get("n", 0))
         if n > 0:
             return "ok", f"AT-SPI bus reachable; {n} applications", []
         return "warn", "AT-SPI reachable but no applications", []
-    except Exception as e:
-        return "fail", f"AT-SPI unavailable: {type(e).__name__}: {e}", []
+    return "fail", f"AT-SPI unavailable: {str(data.get('err') or 'unknown')[:200]}", []
 
 
 def _check_microphone() -> tuple[str, str, list[str]]:
