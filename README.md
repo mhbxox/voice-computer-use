@@ -214,7 +214,7 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 114 passed
+# 116 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, English replies, conversation memory &

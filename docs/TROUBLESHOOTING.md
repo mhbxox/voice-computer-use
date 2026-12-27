@@ -87,10 +87,13 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
 - **`SCREENSHOT_FAILED` / portal error**: Screen Help uses `portal.sock` (`shot`); run `voice-doctor --json`
   and ensure the portal daemon is paired/running (`./scripts/start_portal_daemon.sh`). The daemon holds the
   ScreenCast stream used for screenshots.
-- **`OPENCODE_NOT_FOUND` / `VISION_CLI_ERROR` / `VISION_TIMEOUT`**: install/authenticate the `opencode` CLI and
-  verify `opencode models | grep -E 'deepseek|muse'`; vision uses `opencode run --format json --model
-  <model>#<effort> --file <png>`. First call can be slow; timeout is 120s. Choose `game.model`/`game.effort`
-  in Settings or `assistant.json` (DeepSeek V4.1 Flash or Muse Ember 1.1; DeepSeek Pro rejected).
+- **`OPENCODE_NOT_FOUND` / `VISION_CLI_ERROR` / `VISION_TIMEOUT` / `VISION_EMPTY`**: install/authenticate the
+  `opencode` CLI and verify `opencode models | grep -E 'deepseek|muse'`; vision uses `opencode run --format json
+  --model <model>#<effort> --file <png>`. First call can be slow; timeout is 120s. `VISION_EMPTY` (no text answer
+  from the model) is retried once automatically; if it repeats, inspect detail / provider status. Choose
+  `game.model`/`game.effort` in Settings or `assistant.json` (DeepSeek V4.1 Flash or Muse Ember 1.1; DeepSeek
+  Pro rejected). Multi-step requests that merely mention "screenshot" (e.g. «… بعد برو …») route to the
+  free-form computer-use agent instead of the short Screen Help loop.
 - **Wrong language / missing game terms**: Screen Help answers Persian for Persian questions and English for
   English; it keeps English game/UI terms. If model output is unclear, ask a more specific question or try
   the other vision model.

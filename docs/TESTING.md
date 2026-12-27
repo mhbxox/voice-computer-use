@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 114 passed
+# 116 passed
 ```
 
 The suite includes:
@@ -36,7 +36,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 114 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 116 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
@@ -101,6 +101,8 @@ These require the real desktop session and hardware and are verified manually af
   screen feedback, free-form speech/text requests, step-by-step click/type/scroll/hotkeys, annotations/status,
   interrupt/escape stop, configurable speed — implemented here with
   screenshot-step CLI vision models + portal/uinput because OpenCode CLI vision is request/response per step.
+- A compound request containing “screenshot” plus “بعد برو …” was fixed to route to the general
+  `computer_agent` (not the short Screen Help/Game Assist loop) and `VISION_EMPTY` now retries once.
 - STT (faster-whisper Persian turbo int8): a synthesized English game sentence (“open the inventory and check
   the quest log tooltip for crafting skills and source points”) transcribed verbatim with `language=fa`
   and `language=auto`. A Persian Piper phrase containing transliterated game terms produced
