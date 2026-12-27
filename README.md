@@ -5,8 +5,9 @@
 A local-first, Persian/English voice & text assistant for **Pop!_OS 24.04 / COSMIC / Wayland**.
 It floats in a compact Skydive-style layer-shell panel, listens with a local Persian Whisper model,
 plans commands with a local qwen model or OpenCode (DeepSeek / Muse Ember), controls apps, windows,
-mouse/keyboard, files, Obsidian, Telegram and Brave, reads game/desktop screens with vision models for
-**Screen Help / Game Assist**, and can speak replies with offline English/Persian TTS.
+mouse/keyboard, files, Obsidian, Telegram and Brave, and works like a **Skydive-style free-form computer-use
+agent** (see the screen, act step by step for whatever you ask) plus **Screen Help / Game Assist** for games.
+Replies can be spoken with offline English/Persian TTS.
 
 > Everything sensitive stays local by default: no cloud STT/TTS, no clipboard exfiltration, policy-gated
 > actions, kill switch and audit logs. See [docs/SECURITY.md](docs/SECURITY.md).
@@ -28,13 +29,20 @@ mouse/keyboard, files, Obsidian, Telegram and Brave, reads game/desktop screens 
   Persian and keeps English game terms. Optional TTS uses Piper voices (including Persian
   `fa_IR-amir-medium`, ~61 MB) with automatic Persian/English script selection, or `spd-say`/`espeak-ng`
   fallback; toggleable in Settings/voice with voice selection and echo guard.
-- **Screen Help / Game Assist (generic, not game-specific)**: takes a portal screenshot and asks a
-  vision-capable OpenCode model (DeepSeek V4.1 Flash or Muse Ember 1.1, `--file` image input) about tooltips,
-  menus, inventory/skills/crafting, “what is this / what next / how do I open …”. Works for DOS2 in Bottles
-  and any other game/desktop UI; reads Persian AI-translated or English screens. Optional bounded mouse/keyboard
-  control loop (asks for confirmation before acting by default; default max 4 steps, validated action JSON,
-  fresh screenshot after each action, audit log, Stop cancels; preview mode also gates it). Disable either
-  part in Settings → Game Assist.
+- **Skydive-style computer-use agent (free-form)**: say or type anything in Persian/English — not just a
+  fixed phrase list. If no simple fast shortcut applies, the agent takes a screenshot + active-window info,
+  asks a vision model (DeepSeek V4.1 Flash or Muse Ember 1.1 via OpenCode `--file`) for one JSON action
+  (`click`, `move`, `drag`, `type`, `key`, `hotkey`, `scroll`, `wait`, `open_url`, `launch_app`, `ask`,
+  `done`), executes it through portal/uinput, takes a fresh screenshot and repeats until done. It carries
+  action + conversation history, replies in your language, asks clarification/confirmation for ambiguous or
+  sensitive steps, can be steered by a new typed instruction or cancelled with **■ Stop**, and is bounded
+  (`agent.max_steps`, default 25). Inspired by OpenAI Skydive's watch-act-replan loop, adapted to local
+  OpenAI/OpenCode models and COSMIC portal input.
+- **Screen Help / Game Assist (generic, not game-specific)**: fast screenshot Q&A for tooltips, menus,
+  inventory/skills/crafting, “what is this / what next / how do I open …”, plus a short game-focused control
+  loop (default max 4 steps, confirmation `game.control_confirm=true`, fresh screenshot after each action).
+  Works for DOS2 in Bottles and any other game/desktop UI; reads Persian AI-translated or English screens.
+  Disable parts in Settings → Game Assist or `agent.enabled`/`game.*` config.
 - **Shared conversation memory**: last conversation turns are shared across local qwen and OpenCode models
   (including model switches); questions/chat get conversational replies, imperatives are executed.
 - **Preview / confirm mode**: shows a full English plan before side-effecting actions and waits for
@@ -101,7 +109,8 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 | Click **⋯** | Open/close the Settings panel inside the floating box |
 | Mic button / **F9** / wake word | Start listening; during recording stop & send |
 | **F8** | Toggle panel move mode: arrows/WASD move, Shift faster, Enter/Esc done (works while mouse is captured in a game) |
-| **■ Stop** | Visible while recording or a long task (Game Assist) is running; cancels active task + queue + speech |
+| **■ Stop** | Visible while recording or a long task (agent / Game Assist) is running; cancels active task + queue + speech |
+| Type a new command while the agent runs | Interrupts the current agent task and runs the new instruction next |
 | **✕** | Close panel |
 | Brain chip **q** / **OC** | Toggle local qwen ↔ OpenCode planner |
 | Click status / type | Type a command inline, Enter sends, Esc cancels |
@@ -115,11 +124,12 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 - Search/notes/files: «توی بریو در مورد پایتون سرچ کن» / «برو توی تلگرام توی پی وی علی دنبال کلمه فاکتور بگرد» / «یه نوت با تایتل ایده‌ها بساز» / «یه فایل به اسم گزارش بساز»
 - OpenCode: «توی اوپن کد این متن رو تایپ کن: باگ رو درست کن»
 - Models: «مدل دیفالت رو بذار روی میوز» / «افورت دیفالت رو بذار روی high» / «حالت دیفالت رو بذار روی میوز اتوماتیک» / «این تسک رو با دیپ‌سیک روی افورت high انجام بده»
+- Free-form computer-use agent: «توی گروه هور اند هور یه نقطه بذار» / «توی بریو دنبال قیمت دلار بگرد و اولین نتیجه رو باز کن» / «توی تلگرام به علی پیام بده که فردا میام» / «این پنجره رو ببند» / «یه اسکرین‌شات از صفحه بگیر و بفرست» — anything that isn't a simple shortcut goes to the agent automatically
 - Screen Help / Game Assist: «این تولتیپ چیه؟» / «این مهارت رو توضیح بده» / «از صفحه عکس بگیر و بگو چی می‌بینی» / «چطور برم توی منوی Crafting؟» / `what should I do next?`
 - Game Assist control: «خودت برو توی منوی Skills و بازش کن» / «برو توی اینونتوری» / `click on Crafting` (explicit imperatives; confirmation before acting by default, bounded steps, Stop button)
 - Panel move: «پنل رو ببر بالا راست» / «پنل رو ببر وسط» / `move panel to bottom left` (or F8 + arrows)
 - TTS voice: «صدای فارسی رو انتخاب کن» / «صدای انگلیسی» / «صدای خودکار» / «صدا رو روشن کن»
-- Modes: «حالت wake word رو روشن کن» / «حالت preview رو روشن کن» / «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» / «حافظه رو پاک کن» / `doctor`
+- Modes: «حالت wake word رو روشن کن» / «حالت preview رو روشن کن» / «عامل کامپیوتر رو خاموش کن» / «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» / «حافظه رو پاک کن» / `doctor`
 - Preview answers: approve `yes` / `approve` / «بله» / «تایید» / «انجام بده»; deny `no` / `cancel` / «نه» / «لغو»
 
 Full reference: [docs/USAGE.md](docs/USAGE.md).
@@ -182,6 +192,9 @@ Important settings (editable in Settings panel, voice commands, or JSON; hot-rel
 - `conversation.memory_turns` (default 2)
 - `opencode.default_model` (`deepseek|muse|auto`), `default_effort` (`auto|low|medium|high|max`)
 - `mouse_keyboard_voice.enabled`
+- `agent.enabled` (default true), `agent.max_steps` (default 25, max 60), `agent.action_delay_s` (0.35),
+  `agent.ask_timeout_s` (120), `agent.model_timeout_s` (120), `agent.model` (`auto|deepseek|muse`),
+  `agent.effort` (`auto|low|medium|high|max`, default `low` for fast steps)
 - `game.screen_help_enabled`, `game.assist_control_enabled`, `game.control_confirm` (default true),
   `game.max_steps` (default 4, max 10), `game.action_delay_s` (default 0.6),
   `game.model` (`auto|deepseek|muse`), `game.effort`
@@ -200,15 +213,16 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 95 passed
+# 107 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, preview approve/deny/TTL/read-only bypass,
 English replies, conversation memory & cross-backend history, model policy allowlist, doctor JSON schema,
 voice mouse/keyboard dry-run & mocked execution, TTS worker + Persian Piper/fallback selection, wake-word
 model/trigger, panel settings/queue/preview/TTS echo guard, F8 keyboard move mode & persistence,
-vision prompts/JSON action parsing, Screen Help/Game Assist flow + cancellation + preview gating, and
-STT game vocabulary/auto language.
+Skydive-style free-form computer agent (action JSON, multi-step execution, ask/continue/deny, stop, preview
+gating, rule non-hijacking, safety validation), vision prompts/JSON action parsing, Screen Help/Game Assist
+flow + cancellation + preview gating, and STT game vocabulary/auto language.
 
 - **Automated CI** runs the test suite on `ubuntu-24.04` under `xvfb-run` (see `.github/workflows/tests.yml`).
   It installs `at-spi2-core` and `gsettings-desktop-schemas`; the doctor's AT-SPI probe runs in a child

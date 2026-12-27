@@ -90,6 +90,15 @@ Available models in the installed package: `hey_jarvis`, `alexa`, `hey_mycroft`,
 Default is `hey_jarvis` (phrase: “hey jarvis”). The daemon is `voice/wake_daemon.py`; it loads only the
 selected model on demand.
 
+### Free-form computer-use agent (Skydive-style, no extra service)
+
+The general agent uses the same OpenCode CLI + vision models (`opencode run --format json --model ...#effort
+--file <screenshot>`) and portal daemon screenshot/input as Screen Help; no extra dependency. Configure in
+`assistant.json` under `agent` (`enabled`, `max_steps` default 25, `action_delay_s` 0.35, `model` auto,
+`effort` low). It is enabled by default; say «عامل کامپیوتر رو خاموش کن» or set `agent.enabled=false` to
+return to shortcut/planner-only behavior. Screenshots are sent to the configured OpenCode provider when the
+agent runs (see SECURITY.md).
+
 ### Optional TTS voice (Piper English/Persian)
 
 TTS works out of the box with `spd-say` (speech-dispatcher; Persian voices are available via `-l fa`).
@@ -192,6 +201,8 @@ Expected checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `
 | `VOICE_MEMORY_PATH` | Override path to `conversation.json` |
 | `PIPER_VOICES_DIR` | Override Piper voice directory (default `~/.local/share/piper-voices`) |
 | `VOICE_PLANNER_BACKEND` | Force planner `local` or `opencode` |
+| `VOICE_AGENT` | Set `0` to disable the free-form computer-use agent fallback |
+| `VOICE_PLANNER` | Set `0` to disable model planner/agent fallback (rules/shortcuts only) |
 | `VOICE_PLANNER_MODEL` / `OLLAMA_URL` | Local Ollama model/URL |
 | `OBSIDIAN_VAULT` | Explicit Obsidian vault path (used for note creation) |
 | `OPENCODE_CLAUDE_MODEL` | Legacy optional OpenCode model override (not required) |

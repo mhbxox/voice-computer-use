@@ -95,6 +95,36 @@ orchestrator.handle_text(text, execute=True, on_progress)
    └─ if tts.enabled: TTSWorker.speak(reply) → echo guard pauses wake/mic while speaking
 ```
 
+### Free-form computer-use agent (Skydive-style) pipeline
+
+```text
+trusted voice/text: any request not matched by a simple fast shortcut
+   │
+   ▼ orchestrator._handle_core fallback (agent.enabled, VOICE_AGENT!=0, not pure chat question)
+computer_agent.run_computer_agent(task, history, extra_context, prior_actions)
+   │
+   ├─ loop (bounded agent.max_steps=25, action_delay_s=0.35, kill-switch checked each step):
+   │   1. screen_capture.capture_screenshot() → fresh /tmp/opencode/screen-latest.png + WxH
+   │   2. active window metadata (bridges.active_window) + recent conversation + last actions
+   │   3. OpenCode vision model (DeepSeek V4.1 Flash / Muse Ember 1.1, --file png, agent.effort)
+   │   4. parse ONE validated JSON action:
+   │      click/move/drag/type/key/hotkey/scroll/wait/open_url/launch_app/ask/done
+   │   5. execute via portal/uinput (coordinates screenshot px → logical), audit `agent_action`
+   │   6. cancel_event wait(delay) → fresh screenshot → repeat
+   │
+   ├─ done → reply in user's language
+   ├─ ask  → store pending agent (task/actions/context, TTL agent.ask_timeout_s=120s);
+   │         next user reply continues the same task with history; deny cancels
+   └─ max steps → pending agent stored; “ادامه بده”/continue resumes with prior actions
+```
+
+Interrupt/steer: `orchestrator.interrupt_current()` sets the cancel event only when an agent/game task is
+active; the panel calls it when the user types a new instruction while busy. **■ Stop** calls
+`cancel_current()`, which also terminates an in-flight OpenCode child process group. Pending agent state is
+handled in `handle_text` before normal routing (approve/clarify continues with prior actions; deny clears).
+The agent only receives UI primitives (no shell tool); keys/hotkeys, URLs and `.desktop` ids are validated,
+and the model is prompted to `ask` before sensitive actions.
+
 ### Screen Help / Game Assist pipeline
 
 ```text
@@ -135,6 +165,9 @@ in-flight OpenCode vision child process.
   daemon requires `patience_frames` consecutive scores ≥ threshold and cooldown; resumes when reasons clear.
 - **Preview**: plan → `PendingPreview` cache (TTL 120s) → approve executes cached raw command bypassing
   preview; deny/expiry clears; unrelated text returns `preview_pending`; read-only intents bypass.
+- **Computer-use agent**: task → screenshot/model/action loop (bounded) → `done`/`ask`/limit/cancel;
+  `ask` stores `PendingAgent` and the next user reply resumes the task with prior action history; typed new
+  input interrupts an active agent (`interrupt_current`); kill switch is checked every step.
 - **Settings**: JSON atomic update + hot reload in panel tick (`assistant.json` mtime); UI switches/combos
   call `_on_setting_switch`/`_on_setting_combo`; wake toggle calls `wake_daemon.apply_enabled`.
 
@@ -142,7 +175,7 @@ in-flight OpenCode vision child process.
 
 | Module | Responsibility |
 | --- | --- |
-| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice, game incl. control_confirm/max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
+| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice, agent incl. enabled/max_steps/action_delay_s/ask_timeout_s/model/effort, game incl. control_confirm/max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
 | `security/policy.py` | Trusted intent boundary, allow/deny policy, write path rules, kill switch `/run/user/<uid>/computer-use.kill`, audit JSONL |
 | `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
 | `voice/stt.py` | faster-whisper Persian turbo int8, CUDA/CPU fallback, WAV transcription |
@@ -153,9 +186,10 @@ in-flight OpenCode vision child process.
 | `voice/memory.py` | Shared conversation JSON history (last turns, backend-agnostic), clear, prompt formatting |
 | `voice/model_policy.py` | Allowed models (DeepSeek V4.1 Flash, Muse Ember 1.1; no DeepSeek Pro), effort policy, `auto` heuristic, per-task resolution, default persistence |
 | `voice/planner.py` | qwen/Ollama JSON planner + OpenCode CLI planner (`--format json`), schema validation, `_plan_to_command`, `chat_reply` with history + model/effort |
-| `voice/orchestrator.py` | Intent rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, planner fallback, chat fallback, memory recording; Screen Help/Game Assist join + bounded control loop, panel-move commands, active-task cancellation |
+| `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, **free-form computer-use agent fallback**, pending ask continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + bounded control loop, panel-move commands, active-task cancellation/interrupt |
 | `voice/replies.py` | English reply templates |
 | `voice/vision.py` | OpenCode `--file` screenshot Q&A prompts (guide/control), Persian-aware reply language, action JSON parsing, cancellable/timeout-guarded CLI child process |
+| `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history, JSON action schema + validation, action execution (click/move/drag/type/key/hotkey/scroll/wait/open_url/launch_app/ask/done), audit (`agent_action`), ask/max-step continuation, cancellation |
 | `execution/screen_capture.py` | Portal `shot` screenshot → `/tmp/opencode/screen-latest.png`, size detection via PIL, physical-pixel → logical-coordinate conversion |
 | `execution/portal_input.py` | dbus-next portal RemoteDesktop+ScreenCast client (input), screenshot |
 | `execution/portal_daemon.py` / `portal_client.py` | Persistent portal session socket server and async client proxy |
@@ -163,7 +197,7 @@ in-flight OpenCode vision child process.
 | `execution/cosmic_windows.py` | List windows/state/geometry, activate/close/maximize/minimize/fullscreen/restore via COSMIC protocols; binds `wl_output` for geometry events; careful pywayland GC cleanup |
 | `execution/virtual_input.py` | Shared evdev/uinput `VirtualMouse` + `VirtualKeyboard` (relative move, click, combos, key map) |
 | `execution/window_snap.py` | Real titlebar drag-to-edge half-screen snap using portal `move_abs` + virtual mouse button hold |
-| `execution/voice_input.py` | Voice actions: click current/coords, scroll, move absolute/named, type Unicode text, press keys/combos; dynamic logical↔physical scaling |
+| `execution/voice_input.py` | Voice/agent actions: click current/coords, scroll, move absolute/named, drag, type Unicode text, press keys/combos; dynamic logical↔physical scaling |
 | `execution/bridges.py` | App launch/focus/close, window manage/snap, file write, Obsidian note, OpenCode CLI prompt (allowlist), Brave URL, recent window MRU |
 | `execution/semantic.py` | AT-SPI semantic click/type using ref snapshots |
 | `observation/atspi_worker.py` | AT-SPI snapshots, deterministic resolver, Telegram chat row Press action |

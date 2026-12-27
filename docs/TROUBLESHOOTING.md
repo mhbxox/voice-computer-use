@@ -41,6 +41,32 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   paused while panel records/TTS speaks. Saying wake word with panel closed launches
   `scripts/launch_panel.sh --start-listening` (check `/tmp/opencode/panel-launch.log`).
 
+## Free-form computer-use agent (Skydive-style)
+
+- **A request didn't run / old "I didn't catch a command" reply**: enable `agent.enabled` (default true) with
+  «عامل کامپیوتر رو روشن کن» / `computer agent on`; ensure `VOICE_AGENT` and `VOICE_PLANNER` env are not `0`.
+  Built-in shortcut rules are only fast paths now; any unmatched non-chat request goes to the agent.
+- **`AGENT_DISABLED` / `AGENT_MODEL` errors (`OPENCODE_NOT_FOUND`, `VISION_CLI_ERROR`, `VISION_TIMEOUT`)**: agent
+  uses the same OpenCode CLI/vision models as Screen Help; verify `opencode models | grep -E 'deepseek|muse'`
+  and auth. First call can take several seconds (`agent.model_timeout_s` default 120s); each action is one vision
+  call, so tag `agent.effort=low` (default) helps speed, `high/medium` may be more accurate on complex tasks.
+- **Agent asks a question and waits**: it needs clarification or confirmation (e.g. sending a message/delete).
+  Reply «بله»/`yes` or give the detail; the same task continues with previous actions. «نه/لغو» cancels; pending
+  ask expires after `agent.ask_timeout_s` (120s).
+- **Agent stops at step limit (`AGENT_MAX_STEPS`)**: say «ادامه بده»/`continue` to resume with action history, or
+  raise `agent.max_steps` (max 60). Check `actions`/audit `agent_action` entries in `logs/audit-*.jsonl` to see
+  what it did.
+- **Stop / interrupt**: press **■ Stop** on the panel (cancels active agent and kills an in-flight vision call)
+  or type a new instruction while busy; the new instruction interrupts the current agent. Kill switch
+  (`scripts/kill-switch.sh`) is checked every step and returns `KILL_SWITCH_ACTIVE`.
+- **Agent types/clicks in the wrong place**: it uses screenshot pixels converted to COSMIC logical coordinates
+  (1920×1080 → 1536×864 at 125%) and prefers keyboard shortcuts; if a field isn't focused, it should click first.
+  You can steer with a follow-up instruction or rerun with more specific wording/Language. For games that
+  capture the pointer, keys/F8 panel move + Screen Help or keyboard-only guidance may work better.
+- **Agent too broad / unwanted actions**: set `agent.enabled=false` or say «عامل کامپیوتر رو خاموش کن»; use
+  `agent.max_steps=1..5`, enable preview mode for approval, or keep the kill switch handy. Model output is
+  treated as untrusted data; never leave it running on pages with untrusted instructions.
+
 ## Screen Help / Game Assist
 
 - **`SCREEN_HELP_DISABLED` / `GAME_CONTROL_DISABLED`**: enable in Settings → Game Assist or say «راهنمای بازی

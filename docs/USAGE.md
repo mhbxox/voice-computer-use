@@ -1,9 +1,12 @@
 # Usage & Voice Command Reference
 
-Panel/command replies are **English** (default `reply_language=en`); voice input accepts Persian and English.
-Screen Help answers in Persian when asked in Persian (keeping English game terms) or English for English
-questions. Speech recognition is local (faster-whisper Persian fine-tune); TTS is optional and local
-(Piper English/Persian voices or `spd-say`/`espeak-ng` fallback).
+Panel/command replies are **English** (default `reply_language=en`) for built-in commands; voice input accepts
+Persian and English. For **free-form computer-use agent** tasks and Screen Help, replies follow the user
+language (Persian for Persian requests, English for English ones). Speech recognition is local (faster-whisper
+Persian fine-tune); TTS is optional and local (Piper English/Persian voices or `spd-say`/`espeak-ng` fallback).
+
+**You don't need to memorise command phrases.** Anything you say that isn't a simple built-in shortcut goes
+to the Skydive-style computer-use agent, which sees the screen and operates the mouse/keyboard step by step.
 
 ## Panel & defaults
 
@@ -12,8 +15,9 @@ questions. Speech recognition is local (faster-whisper Persian fine-tune); TTS i
 - **F9** cycle: panel closed → open; panel open idle → start listening; recording → stop & send.
 - **F8** panel move mode: arrows or WASD move the panel (Shift = 80px step, otherwise 20px), Enter/Esc
   finishes and saves the position in `ui.panel_pos`. Works while the mouse is captured inside a game.
-- **Stop (■)** button appears while recording or a long task (e.g. Game Assist control) is running; it
-  cancels the active task, clears the queued commands and stops TTS.
+- **Stop (■)** button appears while recording or a long task (computer-use agent / Game Assist)
+  is running; it cancels the active task (including an in-flight vision request), clears the queued commands
+  and stops TTS. Typing and sending a new instruction while the agent runs interrupts the current task.
 - **⋯ Settings panel**: Voice & Modes card (Wake word + model, Auto-end VAD, Continuous listening,
   Preview mode, TTS voice, Voice mouse/keyboard), OpenCode card (default model/effort), Game Assist card
   (Screen help, Game mouse/keyboard, Confirm control steps, Vision model, Vision effort), Run Doctor,
@@ -30,7 +34,45 @@ questions. Speech recognition is local (faster-whisper Persian fine-tune); TTS i
 - **Preview mode**: off by default; before any side-effecting command shows a full English preview and waits
   for approval; auto-cancels after 120s.
 
-## Voice/Text commands
+## Free-form computer-use agent (Skydive-style)
+
+Inspired by OpenAI **Skydive** (live screen + voice/text → model sees what's on screen and clicks/types until
+the task is done, with stop/clarification/confirmation), this assistant's default fallback is a general
+desktop agent rather than a fixed command list:
+
+```text
+your request (any language) ──► not a simple shortcut? ──► computer_agent loop
+  screenshot (portal) + active window + recent conversation + actions so far
+  ──► OpenCode vision model (DeepSeek V4.1 Flash / Muse Ember 1.1, --file image)
+  ──► one JSON action (click/move/drag/type/key/hotkey/scroll/wait/open_url/launch_app/ask/done)
+  ──► execute through portal + uinput, audit `agent_action`
+  ──► fresh screenshot ──► repeat (bounded agent.max_steps, default 25) until done/ask/limit
+```
+
+- **Any request works**: «توی گروه هور اند هور یه نقطه بذار», «توی بریو قیمت دلار رو ببین و اولین نتیجه
+  رو باز کن», «توی تلگرام به علی پیام بده که دیر میام», «این پنجره رو ببند», `open the downloads folder and
+  find the latest PDF`, etc. Built-in rules (app open/close, file, Obsidian, simple click/type, etc.) are just
+  fast shortcuts; they don't restrict free-form tasks.
+- **Ask / confirmation**: the model returns `ask` when something is ambiguous, stuck, or before risky actions
+  (sending messages, deleting, paying). Your next reply (e.g. «بله» / «نه» / clarification) continues the same
+  agent session with prior actions; «نه/لغو» cancels. Pending ask expires after `agent.ask_timeout_s` (120s).
+- **Stop / steer**: **■ Stop** cancels immediately (also kills an in-flight OpenCode vision call); typing a new
+  command while busy requests interruption so the new instruction runs next. Preview mode gates agent tasks
+  when enabled. Every action is validated (coordinates clamped to screenshot, safe single keys, no raw shell
+  commands from the model, http/https URLs only, `.desktop` app ids only).
+- **Language**: `done`/`ask` replies are in Persian for Persian requests and English for English requests.
+  Action JSON is always English.
+- **Limits & config**: `agent.enabled` (voice: «عامل کامپیوتر رو خاموش/روشن کن», `computer agent off`),
+  `agent.max_steps` (25), `agent.action_delay_s` (0.35), `agent.model` (`auto|deepseek|muse`),
+  `agent.effort` (`auto|low|medium|high|max`, default `low`). At the step limit, say «ادامه بده» / `continue`
+  to resume with the previous action history. Each step is one OpenCode vision call, so speed depends on the
+  model/provider; DeepSeek low took ~2–19s for simple tasks.
+- **Model overrides**: temporary overrides like «با میوز امبر این کار رو انجام بده» apply to the agent too.
+
+## Voice/Text commands (fast shortcuts)
+
+These shortcuts execute immediately without the agent. They are optional convenience paths; free-form
+requests are handled by the agent above.
 
 ### Apps & windows
 
@@ -153,6 +195,7 @@ Only two models: **DeepSeek V4.1 Flash** (`deepseek`) and **Muse Ember 1.1** (`m
 | «صدای فارسی رو انتخاب کن» / «صدای انگلیسی» / «صدای خودکار» | Select TTS voice/language (`fa`, `en`, `auto`) |
 | «راهنمای بازی رو روشن/خاموش کن» / `screen help on/off` | Toggle Screen Help (vision) |
 | «کنترل بازی رو روشن/خاموش کن» / `game control off` | Toggle Game Assist mouse/keyboard control |
+| «عامل کامپیوتر رو روشن/خاموش کن» / `computer agent off` | Toggle the free-form computer-use agent |
 | «تایید کنترل بازی رو خاموش کن» / `game control confirm off` | Skip the extra confirmation for control requests (default on) |
 | `doctor` / «دکتر» | Run health checks and save JSON report |
 | «لغو کن» / `cancel` | Cancel pending preview, clear queue, stop TTS |
