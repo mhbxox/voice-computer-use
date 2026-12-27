@@ -178,7 +178,11 @@ in-flight OpenCode vision child process.
   On window destroy (`_cleanup_control`): if no task is active, queued work stops and the session is deleted
   immediately (`close_persistent_session`); if a task is active, queued follow-ups are dropped, the active
   task is NOT cancelled, and the panel process stays alive after the window closes (`run()` waits via
-  `_finish_deferred_session_cleanup`) until the task finishes, then deletes the session and exits.
+  `_finish_deferred_session_cleanup`) until the task finishes, then deletes the session and exits. On window
+  destroy `_release_panel_instance_lock` also releases the launcher flock (`VOICE_PANEL_LOCK_FD`) and removes
+  `panel.sock`, so `scripts/launch_panel.sh` can open a fresh panel immediately; it checks for a live panel via
+  the control socket (not `pgrep`) and the old background process keeps its own session id, whose close deletes
+  only that session and leaves the new panel's `agent_session.json` intact.
 - **Settings**: JSON atomic update + hot reload in panel tick (`assistant.json` mtime); UI switches/combos
   call `_on_setting_switch`/`_on_setting_combo`; wake toggle calls `wake_daemon.apply_enabled`.
 
@@ -215,7 +219,7 @@ in-flight OpenCode vision child process.
 | `diagnostics/doctor.py` | 12 health checks, single JSON schema, CLI `voice-doctor --json`, saves latest report; AT-SPI probe isolated in a child process so dbind/GLib traps cannot crash the doctor |
 | `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`, state includes agent_session), audio/VAD/queue/TTS integration, preview orb, drag + F8 keyboard/voice panel move with persisted position; opens panel-lifetime agent session on run and closes/deletes it on destroy |
 | `server.py` | FastMCP server: AT-SPI/UI tools, portal/window/doctor/mouse/keyboard tools, policy audit |
-| `scripts/` | Launch/install/F9+F8 shortcuts/portal helper scripts, `panel_move_hotkey.sh`, `download_tts_voice.sh` |
+| `scripts/` | Launch/install/F9+F8 shortcuts/portal helper scripts, `panel_move_hotkey.sh`, `download_tts_voice.sh`; `launch_panel.sh` guards single visible instance via lock + live panel.sock probe (background-closed panels don't block reopening) |
 
 ## COSMIC/Wayland notes
 

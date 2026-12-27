@@ -36,8 +36,9 @@ Replies can be spoken with offline English/Persian TTS.
   `scroll`, `wait`, `open_url`, `launch_app`, `ask`, `done`), executes them through portal/uinput, takes a
   fresh screenshot and repeats until done. One persistent OpenCode session stays open for the whole
   panel lifetime (opened with the panel, shared across all tasks; if you close the panel during a running
-  task, that task finishes first and the session is deleted only afterwards) and only short follow-ups are
-  sent, so typical tasks take 1–2 vision calls instead of one call per click. It carries
+  task, that task finishes first and its session is deleted only afterwards—and you can reopen the panel at
+  any time with a fresh session) and only short follow-ups are sent, so typical tasks take 1–2 vision calls
+  instead of one call per click. It carries
   action + conversation history, replies in your language, asks clarification/confirmation for ambiguous or
   sensitive steps, can be steered by a new typed instruction or cancelled with **■ Stop**, and is bounded
   (`agent.max_steps`, default 25). Inspired by OpenAI Skydive's watch-act-replan loop, adapted to local

@@ -52,8 +52,11 @@ This assistant controls the desktop, so trust boundaries are explicit.
   no active task stops queued work, deletes the session from OpenCode, and removes the state file. If a task is
   still running when the panel closes, the active task is intentionally allowed to finish with the session
   intact (pending queued commands are dropped and panel UI/socket are removed); the session is deleted only
-  after the task completes. A stale session left by a killed panel is deleted on next startup. Close the panel
-  when idle if you want to drop the agent's in-session context/history immediately.
+  after the task completes. The launcher lock is released when the window closes, so a new panel can be opened
+  immediately; it starts its own session while the old background process keeps and later deletes only its own
+  session (the shared state file is not removed if it already points to the new panel). A stale session left by
+  a killed panel is deleted on next startup. Close the panel when idle if you want to drop the agent's
+  in-session context/history immediately.
 - **Open-ended agent scope**: the free-form agent can click, move, drag, scroll, type, press keys/hotkeys, open
   http/https URLs, launch `.desktop` apps, wait, ask or finish. It cannot execute shell commands directly from
   the model: keys/hotkeys are restricted to short alphanumeric tokens, URLs must be http/https, and app ids

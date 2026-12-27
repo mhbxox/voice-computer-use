@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 116 passed
+# 119 passed
 ```
 
 The suite includes:
@@ -37,7 +37,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 116 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 119 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
@@ -69,7 +69,11 @@ These require the real desktop session and hardware and are verified manually af
       panel and reopening cleans the stale session.
 - [ ] Close panel during an active agent task: window/panel socket close immediately, task continues to
       completion in background (check audit `agent_action` until `done`), session stays alive while running,
-      then `agent_session.json` disappears and session is deleted; pending queued commands are dropped.
+      then its session is deleted; pending queued commands are dropped.
+- [ ] Reopen panel immediately while the old background task is still running: launch succeeds (launcher lock
+      released on window close; not blocked by old process), new panel gets a new `agent_session` id, old task
+      finishes and deletes only its old session without removing new `agent_session.json`; idle close/reopen
+      repeats cleanly.
 - [ ] Screen Help (read-only): with a game (e.g. DOS2 in Bottles) or Persian-translated tooltip visible, ask
       «این تولتیپ چیه؟» / «چطور برم توی Crafting؟»; verify reply language (Persian for Persian, English for
       English), English game terms kept, tooltip text read correctly. Test both DeepSeek and Muse Ember.

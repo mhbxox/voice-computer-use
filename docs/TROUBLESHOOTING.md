@@ -66,7 +66,9 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   `~/.local/state/voice-computer-use/agent_session.json`, shown as `agent_session` in panel `state`) and
   deletes it on panel close—unless a task is still running, in which case the active task is allowed to finish
   in the background first (pending queued commands are dropped, the panel process waits until the task ends,
-  then deletes the session; reopening the panel before that finishes may say it is still open). If a session gets slow/bloated after many tasks, close and reopen the panel to
+  then deletes only its own session). Closing the window releases the launcher lock and removes `panel.sock`
+  immediately, so you can reopen the panel at any time even while the old task is still finishing; the new
+  panel gets a fresh session and does not interfere with the old background task/session. If a session gets slow/bloated after many tasks, close and reopen the panel to
   start fresh; if a killer/crash left `agent_session.json`, the next panel start deletes the stale session
   before creating a new one. If `opencode` reports an invalid/stale session mid-task, the agent rotates to a
   new session and retries with a full prompt.
