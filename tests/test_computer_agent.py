@@ -191,18 +191,32 @@ def test_agent_cancel_stops_loop(monkeypatch):
     assert res["reply"] == "متوقف شد." and len(res["actions"]) == 1
 
 
-def test_agent_preview_gating_and_approval(monkeypatch):
-    S.update_settings({"preview": {"enabled": True, "timeout_s": 120}})
+def test_agent_runs_directly_without_approval_even_with_legacy_preview_config(monkeypatch):
+    S.update_settings({"preview": {"enabled": True, "timeout_s": 120},
+                       "game": {"control_confirm": True}})
     called = []
     monkeypatch.setattr(ca, "run_computer_agent",
                         lambda task, **kw: (called.append(task) or {
                             "ok": True, "intent": "computer_agent", "done": True,
                             "reply": "انجام شد", "actions": [], "steps": 0}))
     r = o.handle_text("توی گروه یه نقطه بذار", execute=True)
-    assert r.get("pending") is True and r["intent"] == "preview"
-    assert "computer-use agent" in r["reply"].lower() and called == []
-    r2 = o.handle_text("بله", execute=True)
-    assert called == ["توی گروه یه نقطه بذار"] and r2["reply"] == "انجام شد"
+    assert called == ["توی گروه یه نقطه بذار"]
+    assert r["intent"] == "computer_agent" and r["reply"] == "انجام شد"
+    assert not r.get("pending") and "preview" not in S.DEFAULT_SETTINGS
+    assert "control_confirm" not in S.DEFAULT_SETTINGS.get("game", {})
+    assert not hasattr(o, "has_pending_preview")
+
+
+def test_compound_screenshot_task_goes_to_general_agent_not_game_control(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (seen.append(task) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "انجام شد", "actions": [], "steps": 0}))
+    task = ("برو توی مرورگر Brave توی تب Gemini یه screenshot بگیر و بعد برو "
+            "تو فایل منیجرم یه فایل بساز")
+    r = o.handle_text(task, execute=True)
+    assert r["intent"] == "computer_agent" and seen == [task]
 
 
 def test_agent_toggle_voice_command_and_unsafe_action_validation(monkeypatch):

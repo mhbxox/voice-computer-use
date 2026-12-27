@@ -228,3 +228,17 @@ def test_window_split_fallback_active_and_other(monkeypatch):
     assert calls == [(["id-active"], "left"), (["id-brave"], "right")]
     assert r["intent"] == "window_split" and r["ok"]
     assert "left" in r["reply"] and "right" in r["reply"]
+
+
+def test_legacy_preview_config_is_ignored_and_commands_run_directly(monkeypatch):
+    from voice_computer_use.config import settings as S
+    from voice_computer_use.execution import bridges
+    S.update_settings({"preview": {"enabled": True, "timeout_s": 120}})
+    calls = []
+    monkeypatch.setattr(bridges, "launch_app",
+                        lambda did: (calls.append(did) or {"ok": True, "activated": True}))
+    r = handle_text("تلگرام رو باز کن", execute=True, allow_planner=False)
+    assert calls == ["org.telegram.desktop.desktop"]
+    assert r["intent"] == "app_launch" and r["ok"] and not r.get("pending")
+    assert "preview" not in S.DEFAULT_SETTINGS
+    assert "preview.enabled" not in S.DEFAULT_SETTINGS

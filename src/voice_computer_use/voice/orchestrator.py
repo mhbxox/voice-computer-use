@@ -1,7 +1,7 @@
 """Orchestrator: normalized user text -> intent -> execution -> English reply.
 
-Handles rule intents, planner fallback, conversational chat with shared memory,
-preview/confirm mode, settings toggles, doctor, and voice mouse/keyboard control.
+Handles rule intents, conversational chat with shared memory, settings toggles,
+doctor, mouse/keyboard control and the free-form computer-use agent.
 """
 from __future__ import annotations
 
@@ -73,15 +73,23 @@ WAKE_MODEL_PHRASES = {
     "weather": ["weather", "ودر"],
 }
 
-# ---------------------------------------------------------------- memory/preview
-_PREVIEW_LOCK = threading.RLock()
-_PENDING_PREVIEW: dict | None = None
+# ---------------------------------------------------------------- memory/state
 _PENDING_OVERRIDE: dict | None = None
 _OVERRIDE_LOCK = threading.RLock()
 _ACTIVE_CANCEL = threading.Event()
 _ACTIVE_TASK_KIND: str | None = None
 _PENDING_AGENT: dict | None = None
 _AGENT_LOCK = threading.RLock()
+
+_BARE_REPLY_TOKENS = {
+    "yes", "y", "approve", "approved", "confirm", "confirmed", "go", "do it",
+    "proceed", "ok", "okay", "sure", "yes please", "بله", "آره", "اره",
+    "تایید", "تأیید", "انجام بده", "باشه", "قبول", "بزن", "اجازه",
+    "no", "n", "cancel", "cancelled", "canceled", "stop", "abort", "deny",
+    "no thanks", "نه", "خیر", "لغو", "لغو کن", "نکن", "بیخیال", "کنسل", "متوقف",
+}
+_CANCEL_TOKENS = {"no", "n", "cancel", "cancelled", "canceled", "stop", "abort", "deny",
+                  "no thanks", "نه", "خیر", "لغو", "لغو کن", "نکن", "بیخیال", "کنسل", "متوقف"}
 
 
 def cancel_current() -> bool:
@@ -136,12 +144,6 @@ def _set_pending_agent(task: str, extra_context: str, actions: list,
             "expires": time.time() + max(10.0, ttl),
         }
 
-APPROVE_TOKENS = {"yes", "y", "approve", "approved", "confirm", "confirmed", "go", "do it",
-                  "proceed", "ok", "okay", "sure", "yes please", "بله", "آره", "اره",
-                  "تایید", "تأیید", "انجام بده", "باشه", "قبول", "بزن", "اجازه"}
-DENY_TOKENS = {"no", "n", "cancel", "cancelled", "canceled", "stop", "abort", "deny",
-               "no thanks", "نه", "خیر", "لغو", "لغو کن", "نکن", "بیخیال", "کنسل", "متوقف"}
-
 
 def _clean_token(text: str) -> str:
     t = (text or "").strip().lower()
@@ -149,159 +151,14 @@ def _clean_token(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-def approval_decision(text: str) -> str | None:
+def is_cancel_text(text: str) -> bool:
     t = _clean_token(text)
     if not t:
-        return None
-    if t in DENY_TOKENS:
-        return "deny"
-    if t in APPROVE_TOKENS:
-        return "approve"
-    # allow short natural phrases: "yes, do it", "بله انجام بده"
-    words = t.split()
-    if len(words) <= 4:
-        if any(w in DENY_TOKENS for w in words) and not any(w in APPROVE_TOKENS for w in words):
-            return "deny"
-        if any(w in APPROVE_TOKENS for w in words) and not any(w in DENY_TOKENS for w in words):
-            return "approve"
-        for tok in ("انجام بده", "تایید", "تأیید", "لغو کن"):
-            if tok in t:
-                return "approve" if tok in ("انجام بده", "تایید", "تأیید") else "deny"
-    return None
-
-
-def has_pending_preview() -> bool:
-    _expire_preview()
-    with _PREVIEW_LOCK:
-        return _PENDING_PREVIEW is not None
-
-
-def get_pending_preview() -> dict | None:
-    _expire_preview()
-    with _PREVIEW_LOCK:
-        return copy.deepcopy(_PENDING_PREVIEW) if _PENDING_PREVIEW else None
-
-
-def clear_pending_preview() -> None:
-    global _PENDING_PREVIEW
-    with _PREVIEW_LOCK:
-        _PENDING_PREVIEW = None
-
-
-def _expire_preview() -> bool:
-    global _PENDING_PREVIEW
-    with _PREVIEW_LOCK:
-        if not _PENDING_PREVIEW:
-            return False
-        try:
-            ttl = float(settings_mod.get_path("preview.timeout_s", 120) or 120)
-        except Exception:
-            ttl = 120.0
-        if time.time() - _PENDING_PREVIEW.get("created", 0) > ttl:
-            _PENDING_PREVIEW = None
-            return True
-    return False
-
-
-def _preview_ttl() -> float:
-    try:
-        return max(5.0, float(settings_mod.get_path("preview.timeout_s", 120) or 120))
-    except Exception:
-        return 120.0
-
-
-def _looks_read_only(result: dict) -> bool:
-    if result.get("read_only"):
+        return False
+    if t in _CANCEL_TOKENS:
         return True
-    intent = result.get("intent")
-    return intent in ("doctor", "brain_info", "chat", "queue_cancel", "setting_query",
-                      "preview_pending", "preview_cancelled", "preview_expired", "unknown",
-                      "set_brain_info")
-
-
-def _summarize_preview(dry: dict, raw: str) -> str:
-    """Build complete English preview description from a dry-run result."""
-    intent = dry.get("intent", "unknown")
-    if intent == "app_launch":
-        nm = _app_name(dry.get("key"), dry.get("desktop_id"))
-        return f"Open or focus the application {nm} ({dry.get('desktop_id') or dry.get('key')})."
-    if intent == "app_close":
-        nm = _app_name(dry.get("key"), dry.get("desktop_id"))
-        return f"Close the open window(s) of {nm} ({dry.get('desktop_id') or dry.get('key')})."
-    if intent == "window_control":
-        target = _app_name(dry.get("key"), dry.get("desktop_id")) if dry.get("key") else "the active window"
-        action = dry.get("action", "update")
-        return f"Window action '{action}' on {target}."
-    if intent == "window_snap":
-        target = _app_name(dry.get("key"), dry.get("desktop_id")) if dry.get("key") else "the active window"
-        side = dry.get("side")
-        return f"Move {target} to the {side} half of the screen."
-    if intent == "window_split":
-        left = _app_name(dry.get("left_key"), dry.get("left")) if (dry.get("left_key") or dry.get("left")) else "the active window"
-        right = _app_name(dry.get("right_key"), dry.get("right")) if (dry.get("right_key") or dry.get("right")) else "the next visible window"
-        return f"Split the screen: place {left} on the left half and {right} on the right half."
-    if intent == "web_search":
-        return f"Open Brave and search the web for: “{dry.get('query', '')}” ({dry.get('url', '')})."
-    if intent == "telegram_search":
-        return f"Search inside Telegram chat “{dry.get('chat')}” for the word “{dry.get('word')}”."
-    if intent == "obsidian_create_note":
-        return (f"Create an Obsidian note titled “{dry.get('title')}”"
-                f"{' in folder ' + repr(dry.get('folder')) if dry.get('folder') else ''}"
-                f" in vault {dry.get('vault') or '(auto)'} and open it.")
-    if intent == "fs_write_file":
-        return f"Create a text file at {dry.get('path')} with the dictated content."
-    if intent == "opencode_send_prompt":
-        return f"Send this prompt to OpenCode: “{dry.get('prompt', '')}”" + (
-            f" using model/effort override {dry.get('model') or ''} {dry.get('effort') or ''}".strip())
-    if intent == "mouse_click":
-        loc = (f"at logical coordinates ({dry.get('x')}, {dry.get('y')})"
-               if dry.get("x") is not None else "at the current cursor position")
-        btn = dry.get("button", "left")
-        clicks = int(dry.get("clicks", 1))
-        return f"{'Double-click' if clicks == 2 else 'Click'} with the {btn} mouse button {loc}."
-    if intent == "mouse_scroll":
-        return f"Scroll the mouse wheel {dry.get('direction', 'down')} x{dry.get('amount', 1)}."
-    if intent == "mouse_move":
-        if dry.get("x") is not None and dry.get("y") is not None:
-            return f"Move the mouse pointer to logical coordinates ({dry.get('x')}, {dry.get('y')})."
-        return f"Move the mouse pointer to {dry.get('where', 'center')}."
-    if intent == "key_type":
-        return f"Type this text with the keyboard: “{dry.get('text', '')}”."
-    if intent == "key_press":
-        return f"Press the key: {dry.get('key')}."
-    if intent == "key_combo":
-        return f"Press the key combination: {dry.get('keys')}."
-    if intent == "setting_update":
-        return f"Change setting: {dry.get('description') or dry.get('path')} → {dry.get('value')}."
-    if intent == "set_model_default":
-        changes = []
-        if dry.get("default_model") is not None:
-            changes.append(f"default OpenCode model to {model_policy.model_label(dry['default_model'])}")
-        if dry.get("default_effort") is not None:
-            changes.append(f"default effort to {dry['default_effort']}")
-        return "Set " + " and ".join(changes) + "."
-    if intent == "set_task_model":
-        return f"Prepare a one-shot model override: {dry.get('display')} for the next task."
-    if intent == "clear_memory":
-        return "Clear the entire conversation memory."
-    if intent == "queue_cancel":
-        return "Cancel pending queued commands / speaking."
-    if intent == "game_control":
-        return ("Take a screenshot, analyze it with the vision model, and control mouse/keyboard "
-                f"step-by-step to: “{dry.get('question', raw)}”.")
-    if intent == "screen_help":
-        return f"Take a screenshot and answer using the vision model: “{dry.get('question', raw)}”."
-    if intent == "move_panel":
-        return f"Move the floating panel to {dry.get('where', 'center')}."
-    if intent == "computer_agent":
-        return ("Let the computer-use agent take screenshots and control the mouse/keyboard to do: "
-                f"“{dry.get('question', raw)}”")
-    summary = dry.get("text") or raw
-    return f"Execute command (intent={intent}): {str(summary)[:400]}"
-
-
-def summarize_preview(dry: dict, raw: str) -> str:
-    return _summarize_preview(dry, raw)
+    words = t.split()
+    return len(words) <= 3 and any(w in _CANCEL_TOKENS for w in words)
 
 
 # ---------------------------------------------------------------- helpers
@@ -522,7 +379,7 @@ def _parse_settings_command(text: str) -> dict | None:
         return {"action": "clear_memory"}
     # queue cancel
     if low in ("cancel", "cancel all", "clear queue", "stop") or \
-       any(k in text for k in ("صف رو پاک", "صف را پاک", "لغو کن")) and not has_pending_preview():
+       any(k in text for k in ("صف رو پاک", "صف را پاک", "لغو کن")):
         return {"action": "cancel_queue"}
     # wake word model selection
     if any(k in low for k in ("wake", "ویک", "ویک‌ورد", "کلمه بیدار")):
@@ -550,13 +407,11 @@ def _parse_settings_command(text: str) -> dict | None:
         ("wake_word.enabled", "Wake word", ("wake word", "wakeword", "wake-up", "ویک ورد", "ویک‌ورد", "کلمه بیدار")),
         ("auto_end.enabled", "Auto end-of-speech (VAD)", ("auto end", "auto-end", "auto_end", "end of speech", "vad", "تشخیص سکوت", "قطع خودکار", "پایان حرف")),
         ("continuous_listen", "Continuous listening", ("continuous", "continuous listen", "queue", "گوش دادن مداوم", "گوش دادن پیوسته", "پیوسته", "صف")),
-        ("preview.enabled", "Preview mode", ("preview", "پیش‌نمایش", "پیش نمایش", "پیشنمایش")),
         ("tts.enabled", "TTS voice", ("tts", "text to speech", "text-to-speech", "voice output", "صدا", "گفتار", "حرف بزن")),
         ("mouse_keyboard_voice.enabled", "Voice mouse/keyboard", ("mouse keyboard", "voice input", "موس و کیبورد", "کنترل صوت")),
         ("agent.enabled", "Computer-use agent", ("computer agent", "computer-use", "computer use", "skydive", "عامل کامپیوتر", "ایجنٹ", "ایجنت")),
         ("game.screen_help_enabled", "Screen help", ("screen help", "game help", "vision help", "راهنمای بازی", "راهنمای صفحه", "اسکرین هلپ")),
         ("game.assist_control_enabled", "Game mouse/keyboard", ("game control", "game mouse", "کنترل بازی", "کنترل موس در بازی")),
-        ("game.control_confirm", "Game control confirmation", ("control confirm", "game confirm", "تایید کنترل بازی", "تأیید کنترل بازی")),
     ]
     for path, label, kws in targets:
         if any(k in low or k in text for k in kws):
@@ -911,6 +766,11 @@ def _parse_screen_request(text: str) -> dict | None:
         if not (any(k in text for k in ("این چیه", "این چیه؟", "کاربردش", "چیه")) and _active_window_is_game()):
             return None
     control = bool(control_kw)
+    if control and any(k in low or k in text for k in (
+            "و بعد", "و سپس", "بعدش", "سپس", "and then", "then go", "then open", "then click")):
+        # Multi-step tasks that merely mention a screenshot belong to the
+        # general computer-use agent, not the short game-control loop.
+        return None
     return {"control": control, "question": text}
 
 
@@ -1208,16 +1068,14 @@ def _execute_computer_agent(task: str, on_progress=None,
 
 def _should_use_computer_agent(text: str) -> bool:
     clean = _clean_token(text)
-    if clean in APPROVE_TOKENS or clean in DENY_TOKENS:
+    if clean in _BARE_REPLY_TOKENS:
         return False
     return not (_looks_conversational(text) and not _looks_imperative(text))
 
 
 # ---------------------------------------------------------------- core handler
 def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True,
-                 on_progress=None, bypass_preview: bool = False,
-                 model_override: dict | None = None,
-                 allow_dry_planner: bool = False,
+                 on_progress=None, model_override: dict | None = None,
                  skip_chat: bool = False) -> dict:
     def _progress(phase: str) -> None:
         if on_progress is not None and execute:
@@ -1265,7 +1123,6 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
             summary = (f"Wake word={'on' if cfg['wake_word']['enabled'] else 'off'} ({cfg['wake_word']['model']}), "
                        f"auto_end={'on' if cfg['auto_end']['enabled'] else 'off'}, "
                        f"continuous={'on' if cfg.get('continuous_listen', True) else 'off'}, "
-                       f"preview={'on' if cfg['preview']['enabled'] else 'off'}, "
                        f"TTS={'on' if cfg['tts']['enabled'] else 'off'}")
             return {"ok": True, "intent": "setting_query", "read_only": True,
                     "settings": cfg, "reply": summary}
@@ -1479,8 +1336,15 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
         return {**r, "intent": "opencode_send_prompt", "reply": reply,
                 "model": resolved["model_key"], "effort": resolved["effort"]}
 
-    # ---- 6) File creation ----
-    if "فایل" in text and ("بساز" in text or "ایجاد کن" in text):
+    # ---- 6) File creation (simple standalone command only; compound tasks go to agent) ----
+    _compound = any(k in low or k in text for k in (
+        "و بعد", "بعدش", "سپس", "then ", "screenshot", "اسکرین‌شات", "اسکرین شات",
+        "برو توی", "برو به", "تلگرام", "مرورگر", "بریو", "brave", "ابسیدین", "obsidian"))
+    if _compound and any(k in low or k in text for k in (
+            "فایل", "نوت", "یادداشت", "تلگرام", "مرورگر", "بریو", "brave", "screenshot")):
+        # Let the general computer-use agent handle multi-step desktop workflows.
+        pass
+    elif ("فایل" in text or "file" in low) and any(k in text or k in low for k in ("بساز", "ایجاد کن", "create")) and not _compound:
         name = _extract([r"به اسم\s+(\S+)", r"با اسم\s+(\S+)"], text, "یادداشت")
         safe = re.sub(r"\.(md|txt)$", "", name)
         path = f"~/Documents/opencode/{safe}.md"
@@ -1661,22 +1525,15 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
 
     # ---- 10) General computer-use agent (Skydive-style free-form fallback) ----
     agent_enabled = bool(settings_mod.get_path("agent.enabled", True)) and os.environ.get("VOICE_AGENT", "1") != "0"
-    if (agent_enabled and allow_planner and _should_use_computer_agent(text)
+    if (agent_enabled and allow_planner and execute and _should_use_computer_agent(text)
             and os.environ.get("VOICE_PLANNER", "1") != "0"):
-        if not execute:
-            if allow_dry_planner:
-                return {"ok": True, "intent": "computer_agent", "question": text,
-                        "dry_run": True, "read_only": False, "reply": ""}
-        else:
-            res = _execute_computer_agent(
-                text, on_progress=_progress if execute else None,
-                model_override=model_override)
-            if model_override and res.get("intent") == "computer_agent":
-                res["reply"] = (res.get("reply") or "") + _model_note(model_override)
-            return res
+        res = _execute_computer_agent(text, on_progress=_progress, model_override=model_override)
+        if model_override and res.get("intent") == "computer_agent":
+            res["reply"] = (res.get("reply") or "") + _model_note(model_override)
+        return res
 
     # ---- 10b) Structured planner fallback (when agent is disabled/unavailable) ----
-    if allow_planner and (execute or allow_dry_planner) and os.environ.get("VOICE_PLANNER", "1") != "0":
+    if allow_planner and execute and os.environ.get("VOICE_PLANNER", "1") != "0":
         try:
             from voice_computer_use.voice.planner import plan_command
             plan = plan_command(text, model=(model_override or {}).get("model"),
@@ -1687,9 +1544,8 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
             phrase = _plan_to_command(plan)
             if phrase:
                 res = _handle_core(phrase, execute=execute, allow_planner=False,
-                                   on_progress=on_progress, bypass_preview=bypass_preview,
-                                   model_override=model_override,
-                                   allow_dry_planner=allow_dry_planner, skip_chat=skip_chat)
+                                   on_progress=on_progress,
+                                   model_override=model_override, skip_chat=skip_chat)
                 res["via"] = "planner"
                 res["planner"] = plan
                 return res
@@ -1710,65 +1566,20 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
 
 # ---------------------------------------------------------------- public wrapper
 def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
-                on_progress=None, bypass_preview: bool = False) -> dict:
-    """Public entry: preview gating, approval/denial, model override parsing, memory."""
-    global _PENDING_PREVIEW, _PENDING_OVERRIDE
+                on_progress=None) -> dict:
+    """Public entry: model override parsing, pending agent clarification, execution, memory."""
+    global _PENDING_OVERRIDE
 
     normalized = txnorm.normalize(raw_text)
     pol.audit("orchestrator", "allowed", {"intent_preview": normalized[:80]})
     if pol.kill_active():
         return {"ok": False, "error_code": "KILL_SWITCH_ACTIVE", "text": normalized}
 
-    # 1) Pending preview approval / denial / expiry
-    if not bypass_preview:
-        expired = _expire_preview()
-        decision = approval_decision(raw_text) if execute else None
-        with _PREVIEW_LOCK:
-            pending = copy.deepcopy(_PENDING_PREVIEW) if _PENDING_PREVIEW else None
-        if pending:
-            if decision == "approve":
-                clear_pending_preview()
-                res = handle_text(pending.get("raw_text", ""), execute=True,
-                                  allow_planner=True, on_progress=on_progress,
-                                  bypass_preview=True)
-                # restore override captured when preview was created
-                if pending.get("model_override") is not None:
-                    res["model_override"] = pending.get("model_override")
-                res["preview_approved"] = True
-                res["preview_id"] = pending.get("id")
-                if execute and res.get("intent") != "clear_memory":
-                    mem.record_exchange(raw_text, res.get("reply") or "")
-                return res
-            if decision == "deny":
-                clear_pending_preview()
-                res = {"ok": True, "intent": "preview_cancelled", "read_only": True,
-                       "reply": R("preview_cancelled")}
-                if execute:
-                    mem.record_exchange(raw_text, res["reply"])
-                return res
-            if decision is None:
-                if expired:
-                    res = {"ok": False, "intent": "preview_expired", "read_only": True,
-                           "error_code": "PREVIEW_EXPIRED", "reply": R("preview_expired")}
-                    if execute:
-                        mem.record_exchange(raw_text, res["reply"])
-                    return res
-                res = {"ok": True, "intent": "preview_pending", "preview_pending": True,
-                       "reply": R("preview_pending")}
-                return res
-        elif decision == "approve" and expired:
-            res = {"ok": False, "intent": "preview_expired", "read_only": True,
-                   "error_code": "PREVIEW_EXPIRED", "reply": R("preview_expired")}
-            if execute:
-                mem.record_exchange(raw_text, res["reply"])
-            return res
-
-    # 1b) Pending computer-use agent clarification/confirmation/max-steps continuation
-    if execute and not bypass_preview and has_pending_agent():
+    # 1) Pending computer-use agent clarification / max-steps continuation (no approval gating)
+    if execute and has_pending_agent():
         pend = get_pending_agent() or {}
         clear_pending_agent()
-        decision = approval_decision(raw_text)
-        if decision == "deny":
+        if is_cancel_text(raw_text):
             reply = ("لغو شد." if any(k in raw_text for k in ("لغو", "نه", "خیر", "نکن", "بی‌خیال", "بیخیال"))
                      else "Cancelled.")
             res = {"ok": True, "intent": "agent_cancelled", "read_only": True, "reply": reply}
@@ -1785,11 +1596,8 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
         res["continued_from_ask"] = True
         mem.record_exchange(normalized, res.get("reply") or "")
         return res
-    elif not execute and _PENDING_AGENT:
-        # keep pending wait untouched for dry-run previews
-        pass
 
-    # 2) Model default / temporary override parsing before preview classification
+    # 2) Model default / temporary override parsing
     model_override = None
     core_text = normalized
     dm = _parse_default_model_command(normalized)
@@ -1811,47 +1619,10 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
                 return res
             core_text = clean or normalized
 
-    # 3) Preview mode gating (+ per-request confirmation for Game Assist control)
-    preview_on = bool(settings_mod.get_path("preview.enabled", False))
-    need_game_confirm = False
-    if (not preview_on and execute and not bypass_preview
-            and bool(settings_mod.get_path("game.control_confirm", True))
-            and bool(settings_mod.get_path("game.screen_help_enabled", True))
-            and bool(settings_mod.get_path("game.assist_control_enabled", True))):
-        sp_dry = _parse_screen_request(core_text)
-        need_game_confirm = bool(sp_dry and sp_dry.get("control"))
-    if execute and not bypass_preview and (preview_on or need_game_confirm):
-        dry = _handle_core(core_text, execute=False, allow_planner=True,
-                           on_progress=None, bypass_preview=True,
-                           model_override=model_override, allow_dry_planner=True,
-                           skip_chat=True)
-        # read-only / conversation / unknown proceed directly
-        if _looks_read_only(dry) or (_looks_conversational(core_text) and dry.get("intent") == "unknown"):
-            res = _handle_core(core_text, execute=True, allow_planner=allow_planner,
-                               on_progress=on_progress, bypass_preview=True,
-                               model_override=model_override)
-            res["reply"] = res.get("reply") or ""
-            mem.record_exchange(normalized, res.get("reply") or "")
-            return res
-        summary = summarize_preview(dry, core_text)
-        pid = f"pv-{int(time.time() * 1000)}"
-        with _PREVIEW_LOCK:
-            _PENDING_PREVIEW = {"id": pid, "raw_text": normalized,
-                                "model_override": model_override,
-                                "created": time.time(), "expires_in": _preview_ttl(),
-                                "summary": summary, "dry": dry}
-        res = {"ok": True, "intent": "preview", "preview": True, "pending": True,
-               "preview_id": pid, "summary": summary, "dry_run": dry,
-               "reply": R("preview_prompt", summary=summary)}
-        mem.record_exchange(normalized, res["reply"])
-        return res
-
-    # 4) Normal execution
+    # 3) Normal execution — commands run immediately (no preview/approval step)
     res = _handle_core(core_text, execute=execute, allow_planner=allow_planner,
-                       on_progress=on_progress, bypass_preview=bypass_preview,
-                       model_override=model_override)
+                       on_progress=on_progress, model_override=model_override)
     if execute:
-        # temporary override note on conversational/planner results when used
         if model_override and res.get("intent") == "chat":
             res["reply"] = (res.get("reply") or "") + _model_note(model_override)
         if res.get("intent") != "clear_memory":

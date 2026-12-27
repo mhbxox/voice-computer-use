@@ -44,10 +44,6 @@ DEFAULT_SETTINGS: dict = {
         "rate": 0.0,
         "volume": 0.0,
     },
-    "preview": {
-        "enabled": False,
-        "timeout_s": 120,
-    },
     "mouse_keyboard_voice": {
         "enabled": True,
     },
@@ -64,7 +60,6 @@ DEFAULT_SETTINGS: dict = {
     "game": {
         "screen_help_enabled": True,
         "assist_control_enabled": True,
-        "control_confirm": True,
         "max_steps": 4,
         "action_delay_s": 0.6,
         "model": "auto",

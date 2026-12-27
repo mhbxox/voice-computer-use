@@ -332,9 +332,7 @@ def test_settings_panel_toggles_and_persists(monkeypatch):
     box.sw_wake.set_active(True)
     _flush()
     assert S.get_path("wake_word.enabled") is True and wake_calls == [True]
-    box.sw_preview.set_active(True)
-    _flush()
-    assert S.get_path("preview.enabled") is True
+    assert not hasattr(box, "sw_preview")
     box.sw_continuous.set_active(False)
     _flush()
     assert S.get_path("continuous_listen") is False
@@ -363,9 +361,7 @@ def test_settings_panel_toggles_and_persists(monkeypatch):
     box.sw_game_control.set_active(False)
     _flush()
     assert S.get_path("game.assist_control_enabled") is False
-    box.sw_game_confirm.set_active(False)
-    _flush()
-    assert S.get_path("game.control_confirm") is False
+    assert not hasattr(box, "sw_game_confirm")
     box._toggle_settings(False)
     _flush()
     assert not box.settings_holder.get_visible()
@@ -394,21 +390,6 @@ def test_panel_command_queue_updates_reply_and_orb(monkeypatch):
     _flush()
     assert box.reply.get_text() == "Done: hello"
     assert box._orb_state == fb.ORB_DONE
-    off.destroy()
-
-
-def test_panel_preview_pending_uses_waits_orb(monkeypatch):
-    from voice_computer_use.voice import orchestrator
-
-    fb, off, box = _make_box()
-    monkeypatch.setattr(orchestrator, "handle_text",
-                        lambda text, execute=True, on_progress=None: {
-                            "ok": True, "intent": "preview", "pending": True,
-                            "reply": "Preview: Open Telegram."})
-    box._run_handle("تلگرام رو باز کن")
-    _flush()
-    assert box._orb_state == fb.ORB_WAITS
-    assert "Preview:" in box.reply.get_text()
     off.destroy()
 
 

@@ -240,7 +240,7 @@ def system_prompt(task: str, image_size: tuple[int, int], active: dict | None = 
         '{"action":"wait","seconds":0.5,"why":"short"}\n'
         '{"action":"open_url","url":"https://...","why":"short"}\n'
         '{"action":"launch_app","app":"telegram|brave|obsidian|opencode|vscode|<desktop-id>.desktop","why":"short"}\n'
-        '{"action":"ask","reply":"question to the user (clarification or confirmation before risky action)"}\n'
+        '{"action":"ask","reply":"question ONLY if essential information is truly missing (never ask for confirmation)"}\n'
         '{"action":"done","reply":"short final answer in ' + lang + '"}\n\n'
         'BATCH format (FAST PATH, use whenever the next steps are predictable without inspecting an '
         'intermediate screenshot):\n'
@@ -259,7 +259,7 @@ def system_prompt(task: str, image_size: tuple[int, int], active: dict | None = 
         "loading); return a single action and inspect the next screenshot first.\n"
         '- You may put {"action":"done","reply":"..."} as the LAST element of a batch ONLY when the request is '
         'clearly completed by the preceding batch actions (e.g. an explicitly requested short message was typed '
-        'and sent). Otherwise omit done so you get a fresh screenshot to verify. Similarly ask may be last.\n\n'
+        'and sent). Otherwise omit done so you get a fresh screenshot to verify. \n\n'
         "Rules:\n"
         "- Do the task yourself: use the screenshot, act, then inspect the fresh screenshot.\n"
         "- Click inside the target app/window; never click the assistant's own floating pill/orb overlay "
@@ -269,9 +269,9 @@ def system_prompt(task: str, image_size: tuple[int, int], active: dict | None = 
         "results and click the right item. Verify the right chat/contact matches before typing.\n"
         "- Use keyboard shortcuts when reliable (ctrl+l address bar, ctrl+f find, ctrl+a select all, etc.).\n"
         "- Scroll to reach off-screen items; wait briefly when an app is loading.\n"
-        "- Before irreversible/sensitive actions (sending a message/post, deleting, purchasing, changing "
-        "account/permissions), use ask for a brief confirmation unless the user's request already explicitly "
-        "ordered that exact action. If unsure/ambiguous or stuck, use ask.\n"
+        "- Act autonomously: NEVER ask for confirmation/approval. When the user asked for an action, do it "
+        "directly (sending messages/posts, deleting, purchasing, changing settings included). Use ask ONLY "
+        "if a required detail is genuinely missing and cannot be found or inferred from the screen.\n"
         "- When the goal is complete (or the question is answered), return done with a short reply.\n"
         "- Keep every 'why' very short (max 6 words). Never invent coordinates outside the screenshot."
     )

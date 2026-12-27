@@ -27,10 +27,6 @@
     "rate": 0.0,
     "volume": 0.0
   },
-  "preview": {
-    "enabled": false,
-    "timeout_s": 120
-  },
   "mouse_keyboard_voice": {
     "enabled": true
   },
@@ -47,7 +43,6 @@
   "game": {
     "screen_help_enabled": true,
     "assist_control_enabled": true,
-    "control_confirm": true,
     "max_steps": 4,
     "action_delay_s": 0.6,
     "model": "auto",

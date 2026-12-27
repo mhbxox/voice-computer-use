@@ -45,7 +45,6 @@ def test_screen_help_dry_run_and_guide_execute(monkeypatch):
 
 
 def test_game_control_loop_executes_actions(monkeypatch):
-    S.set_path("game.control_confirm", False)
     monkeypatch.setattr("voice_computer_use.execution.voice_input._logical_screen_size",
                         lambda: (1536, 864))
     monkeypatch.setattr(screen_capture, "capture_screenshot", lambda dest=None, timeout=30.0: {
@@ -107,7 +106,6 @@ def test_screen_help_toggle_off(monkeypatch):
 
 
 def test_game_control_cancel_after_first_action(monkeypatch):
-    S.set_path("game.control_confirm", False)
     monkeypatch.setattr(screen_capture, "capture_screenshot", lambda dest=None, timeout=30.0: {
         "ok": True, "path": str(dest or "/tmp/opencode/fake-screen.png"),
         "width": 1920, "height": 1080})
@@ -162,7 +160,8 @@ def test_stt_game_vocabulary_and_auto_language(monkeypatch):
     assert captured["language"] == "fa" and r2["ok"]
 
 
-def test_game_control_requires_confirmation_by_default(monkeypatch):
+def test_game_control_runs_directly_without_confirmation(monkeypatch):
+    S.update_settings({"preview": {"enabled": True}, "game": {"control_confirm": True}})
     called = []
     monkeypatch.setattr(screen_capture, "capture_screenshot",
                         lambda *a, **k: (called.append("shot") or {
@@ -171,18 +170,12 @@ def test_game_control_requires_confirmation_by_default(monkeypatch):
     monkeypatch.setattr(vision, "analyze_screen",
                         lambda *a, **k: {"ok": True, "text": '{"action":"done","reply":"باز شد"}'})
     r = o.handle_text("خودت برو توی منوی Skills و بازش کن", execute=True, allow_planner=False)
-    assert r.get("pending") is True and r["intent"] == "preview" and called == []
-    assert "screenshot" in r["reply"].lower()
-    r2 = o.handle_text("بله", execute=True, allow_planner=False)
-    assert called == ["shot"] and r2.get("preview_approved") is True and r2["reply"] == "باز شد"
-    # after disabling confirmation, control runs directly
-    S.set_path("game.control_confirm", False)
-    r3 = o.handle_text("خودت برو توی منوی Skills و بازش کن", execute=True, allow_planner=False)
-    assert r3["intent"] == "game_control" and r3["ok"] and len(called) == 2
+    # No preview/approval gate: the control task runs immediately.
+    assert called == ["shot"] and r["intent"] == "game_control" and r["ok"]
+    assert r["reply"] == "باز شد" and not r.get("pending")
 
 
 def test_game_control_rejects_unsafe_key(monkeypatch):
-    S.set_path("game.control_confirm", False)
     monkeypatch.setattr(screen_capture, "capture_screenshot", lambda dest=None, timeout=30.0: {
         "ok": True, "path": "/tmp/opencode/fake-screen.png", "width": 1920, "height": 1080})
     monkeypatch.setattr(vision, "analyze_screen",
@@ -194,18 +187,3 @@ def test_game_control_rejects_unsafe_key(monkeypatch):
     assert called == [] and "unsafe" in r["reply"].lower()
 
 
-def test_preview_mode_gates_game_control(monkeypatch):
-    S.update_settings({"preview": {"enabled": True, "timeout_s": 120}})
-    called = []
-    monkeypatch.setattr(screen_capture, "capture_screenshot",
-                        lambda *a, **k: (called.append("shot") or {
-                            "ok": True, "path": "/tmp/opencode/fake-screen.png",
-                            "width": 1920, "height": 1080}))
-    monkeypatch.setattr(vision, "analyze_screen",
-                        lambda *a, **k: {"ok": True, "text": '{"action":"done","reply":"تمام شد"}'})
-    r = o.handle_text("خودت برو توی منوی Skills و بازش کن", execute=True, allow_planner=False)
-    assert r.get("pending") is True and r["intent"] == "preview"
-    assert "screenshot" in r["reply"].lower() and called == []
-    r2 = o.handle_text("yes", execute=True, allow_planner=False)
-    assert called == ["shot"]
-    assert r2.get("preview_approved") is True and r2["reply"] == "تمام شد"

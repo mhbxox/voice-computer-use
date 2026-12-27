@@ -78,15 +78,16 @@ def _control_prompt(question: str, history, image_size: tuple[int, int], context
         '{"action":"move","x":<int>,"y":<int>,"why":"short"}\n'
         '{"action":"key","key":"escape|enter|tab|i|c|m|...","why":"short"}\n'
         '{"action":"wait","seconds":0.8,"why":"short"}\n'
-        '{"action":"ask","reply":"question to user if stuck/needs confirmation"}\n'
+        '{"action":"ask","reply":"question ONLY if essential info is truly missing (never ask for confirmation)"}\n'
         '{"action":"done","reply":"final answer to user"}\n'
         "Rules:\n"
         "- Use coordinates relative to the screenshot pixels (the image shown). Click only visible menus/buttons/items "
         "inside the game/app UI; never click taskbar/system/desktop or unrelated windows.\n"
         "- Prefer keyboard navigation when pointer is not visible/locked or the target is a tab/menu reachable by keys.\n"
         "- If the target/button is not visible, first try Escape/Tab/opening the relevant menu or ask the user.\n"
-        "- One action per response; a fresh screenshot will be taken after each action. If the goal is already "
-        "complete or you cannot proceed safely, return done/ask with a helpful message.\n"
+        "- Never ask for confirmation/approval; carry out the user's explicit request directly. One action per "
+        "response; a fresh screenshot will be taken after each action. If the goal is complete or impossible, "
+        "return done with a helpful message.\n"
         "- Never invent clicks outside the screenshot bounds."
     )
 

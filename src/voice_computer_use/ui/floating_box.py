@@ -1791,7 +1791,6 @@ class FloatingBox:
         self.sw_wake = mk_switch("wake_word.enabled")
         self.sw_auto_end = mk_switch("auto_end.enabled")
         self.sw_continuous = mk_switch("continuous_listen")
-        self.sw_preview = mk_switch("preview.enabled")
         from voice_computer_use.voice import tts as tts_mod
         self.cb_tts_voice = mk_combo([(v, v) for v in tts_mod.voice_choices()], "tts_voice")
         self.sw_tts = mk_switch("tts.enabled")
@@ -1800,7 +1799,6 @@ class FloatingBox:
             ("Wake word", self.sw_wake, self.cb_wake_model),
             ("Auto-end (VAD)", self.sw_auto_end, None),
             ("Continuous listening", self.sw_continuous, None),
-            ("Preview mode · 2 min", self.sw_preview, None),
             ("TTS voice", self.sw_tts, self.cb_tts_voice),
             ("Voice mouse / keyboard", self.sw_mouse_kb, None),
         ])
@@ -1818,7 +1816,6 @@ class FloatingBox:
         add_section("GAME ASSIST")
         self.sw_screen_help = mk_switch("game.screen_help_enabled")
         self.sw_game_control = mk_switch("game.assist_control_enabled")
-        self.sw_game_confirm = mk_switch("game.control_confirm")
         self.cb_game_model = mk_combo(
             [(key, model_policy.model_label(key)) for key in ("auto", "deepseek", "muse")],
             "game_model")
@@ -1826,7 +1823,6 @@ class FloatingBox:
         add_card([
             ("Screen help (vision)", self.sw_screen_help, None),
             ("Game mouse / keyboard", self.sw_game_control, None),
-            ("Confirm control steps", self.sw_game_confirm, None),
             ("Vision model", self.cb_game_model, None),
             ("Vision effort", self.cb_game_effort, None),
         ])
@@ -1859,13 +1855,11 @@ class FloatingBox:
             self.sw_wake.set_active(bool(cfg["wake_word"]["enabled"]))
             self.sw_auto_end.set_active(bool(cfg["auto_end"]["enabled"]))
             self.sw_continuous.set_active(bool(cfg.get("continuous_listen", True)))
-            self.sw_preview.set_active(bool(cfg["preview"]["enabled"]))
             self.sw_tts.set_active(bool(cfg["tts"]["enabled"]))
             self.sw_mouse_kb.set_active(bool(cfg.get("mouse_keyboard_voice", {}).get("enabled", True)))
             gcfg = cfg.get("game", {})
             self.sw_screen_help.set_active(bool(gcfg.get("screen_help_enabled", True)))
             self.sw_game_control.set_active(bool(gcfg.get("assist_control_enabled", True)))
-            self.sw_game_confirm.set_active(bool(gcfg.get("control_confirm", True)))
             self.cb_game_model.set_active_id(str(gcfg.get("model", "auto")))
             self.cb_game_effort.set_active_id(str(gcfg.get("effort", "auto")))
             wm = cfg["wake_word"].get("model", "hey_jarvis")
@@ -2086,7 +2080,6 @@ class FloatingBox:
             res = {"ok": False, "reply": f"Error: {e}", "intent": "error"}
             reply = res["reply"]
             ok = False
-        pending_preview = bool(res.get("pending")) or res.get("intent") == "preview_pending"
         if res.get("intent") == "queue_cancel":
             self._cancel_queue_and_speech()
 
@@ -2099,8 +2092,6 @@ class FloatingBox:
             self._refresh_brain_chip()
             if self.recording:
                 self._set_orb_state(ORB_HEARING)
-            elif pending_preview:
-                self._set_orb_state(ORB_WAITS)
             else:
                 self._set_orb_state(ORB_DONE if ok else ORB_WAITS)
             self._update_input_region()
