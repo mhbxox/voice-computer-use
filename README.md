@@ -34,8 +34,9 @@ Replies can be spoken with offline English/Persian TTS.
   asks a vision model (DeepSeek V4.1 Flash or Muse Ember 1.1 via OpenCode `--file`) for one JSON action or
   a **short batch** of up to 6 predictable actions (`click`, `move`, `drag`, `type`, `key`, `hotkey`,
   `scroll`, `wait`, `open_url`, `launch_app`, `ask`, `done`), executes them through portal/uinput, takes a
-  fresh screenshot and repeats until done. It keeps one persistent OpenCode session per task and sends only
-  short follow-ups, so typical tasks take 1–2 vision calls instead of one call per click. It carries
+  fresh screenshot and repeats until done. One persistent OpenCode session stays open for the whole
+  panel lifetime (opened with the panel, shared across all tasks, deleted when the panel closes) and only
+  short follow-ups are sent, so typical tasks take 1–2 vision calls instead of one call per click. It carries
   action + conversation history, replies in your language, asks clarification/confirmation for ambiguous or
   sensitive steps, can be steered by a new typed instruction or cancelled with **■ Stop**, and is bounded
   (`agent.max_steps`, default 25). Inspired by OpenAI Skydive's watch-act-replan loop, adapted to local
@@ -196,10 +197,10 @@ Important settings (editable in Settings panel, voice commands, or JSON; hot-rel
 - `mouse_keyboard_voice.enabled`
 - `agent.enabled` (default true), `agent.max_steps` (default 25, max 60), `agent.action_delay_s` (0.25),
   `agent.max_batch_actions` (6), `agent.ask_timeout_s` (120), `agent.model_timeout_s` (120),
-  `agent.model` (`auto|deepseek|muse`), `agent.effort` (`auto|low|medium|high|max`, default `low` for fast steps)
+  `agent.model` (`auto|deepseek|muse`), `agent.effort` (`auto|low|medium|high|max`, default `low` for fast steps; `low` is the lowest available OpenCode variant — `minimal`/`none` are rejected by the provider)
 - `game.screen_help_enabled`, `game.assist_control_enabled`, `game.control_confirm` (default true),
   `game.max_steps` (default 4, max 10), `game.action_delay_s` (default 0.6),
-  `game.model` (`auto|deepseek|muse`), `game.effort`
+  `game.model` (`auto|deepseek|muse`), `game.effort` (default `low`)
 - `ui.panel_pos` (`{ml, mt}` saved panel position)
 
 Allowed OpenCode models:

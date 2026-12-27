@@ -62,6 +62,12 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
 - **Stop / interrupt**: press **■ Stop** on the panel (cancels active agent and kills an in-flight vision call)
   or type a new instruction while busy; the new instruction interrupts the current agent. Kill switch
   (`scripts/kill-switch.sh`) is checked every step and returns `KILL_SWITCH_ACTIVE`.
+- **Persistent session / stale session**: the panel opens one OpenCode session on startup (state file
+  `~/.local/state/voice-computer-use/agent_session.json`, shown as `agent_session` in panel `state`) and
+  deletes it on panel close. If a session gets slow/bloated after many tasks, close and reopen the panel to
+  start fresh; if a killer/crash left `agent_session.json`, the next panel start deletes the stale session
+  before creating a new one. If `opencode` reports an invalid/stale session mid-task, the agent rotates to a
+  new session and retries with a full prompt.
 - **Agent types/clicks in the wrong place**: it uses screenshot pixels converted to COSMIC logical coordinates
   (1920×1080 → 1536×864 at 125%) and prefers keyboard shortcuts; if a field isn't focused, it should click first.
   You can steer with a follow-up instruction or rerun with more specific wording/Language. For games that

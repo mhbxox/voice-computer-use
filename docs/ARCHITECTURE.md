@@ -59,6 +59,7 @@
 | `~/.local/state/voice-computer-use/portal.sock` | Portal daemon RPC (`status`, `move`, `click`, `scroll`, `key`, `paste`, `type_unicode`, `shot`) |
 | `~/.local/state/voice-computer-use/wake.sock` | Wake daemon RPC (`status`, `pause`/`resume` with reason, `reload`, `shutdown`) |
 | `~/.local/state/voice-computer-use/conversation.json` | Shared conversation history (last turns across backends) |
+| `~/.local/state/voice-computer-use/agent_session.json` | Current panel-lifetime OpenCode session id + panel pid (`VOICE_AGENT_SESSION_PATH` override); removed & session deleted on panel close, stale sessions cleaned on next open |
 | `~/.local/state/voice-computer-use/recent_windows.json` | Recent window MRU for split-screen fallback |
 | `~/.local/state/voice-computer-use/doctor-latest.json` | Latest doctor JSON report |
 | `~/.local/state/voice-computer-use/portal_token.json` / `session_cast.json` | Portal restore token / stream metadata (private; do not commit) |
@@ -105,7 +106,8 @@ computer_agent.run_computer_agent(task, history, extra_context, prior_actions)
    │
    ├─ loop (bounded agent.max_steps=25 per run, action_delay_s=0.25, max_batch_actions=6,
    │         kill-switch checked each action):
-   │   1. first call: full prompt + persistent OpenCode session (`--session ses_vcu_...`)
+   │   1. first call: full prompt + the panel-lifetime OpenCode session (`--session ses_vcu_...`)
+│      (opened on panel start, shared by all tasks, deleted on panel close)
    │      next calls: short follow-up + fresh screenshot on the SAME session
    │   2. screen_capture.capture_screenshot() → fresh /tmp/opencode/screen-latest.png + WxH
    │   3. active window metadata (bridges.active_window) + recent conversation + last actions
@@ -171,7 +173,9 @@ in-flight OpenCode vision child process.
   preview; deny/expiry clears; unrelated text returns `preview_pending`; read-only intents bypass.
 - **Computer-use agent**: task → screenshot/model/action loop (bounded) → `done`/`ask`/limit/cancel;
   `ask` stores `PendingAgent` and the next user reply resumes the task with prior action history; typed new
-  input interrupts an active agent (`interrupt_current`); kill switch is checked every step.
+  input interrupts an active agent (`interrupt_current`); kill switch is checked every step. The panel
+  opens one OpenCode session at startup (`open_persistent_session`), all agent tasks/follow-ups reuse it,
+  and window destroy (`_cleanup_control`) cancels active work and deletes it (`close_persistent_session`).
 - **Settings**: JSON atomic update + hot reload in panel tick (`assistant.json` mtime); UI switches/combos
   call `_on_setting_switch`/`_on_setting_combo`; wake toggle calls `wake_daemon.apply_enabled`.
 
@@ -193,7 +197,7 @@ in-flight OpenCode vision child process.
 | `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, **free-form computer-use agent fallback**, pending ask continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + bounded control loop, panel-move commands, active-task cancellation/interrupt |
 | `voice/replies.py` | English reply templates |
 | `voice/vision.py` | OpenCode `--file` screenshot Q&A prompts (guide/control), Persian-aware reply language, action JSON parsing, cancellable/timeout-guarded CLI child process |
-| `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history, single-action or batched JSON schema + validation, persistent OpenCode session per task + short follow-ups, sequential batch execution with stop-on-error, audit (`agent_action`), ask/max-step continuation, cancellation |
+| `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history, single-action or batched JSON schema + validation, panel-lifetime persistent OpenCode session (open on panel start, shared across tasks, deleted on close; stale sessions cleaned on next open) + short follow-ups, sequential batch execution with stop-on-error, audit (`agent_action`), ask/max-step continuation, cancellation |
 | `execution/screen_capture.py` | Portal `shot` screenshot → `/tmp/opencode/screen-latest.png`, size detection via PIL, physical-pixel → logical-coordinate conversion |
 | `execution/portal_input.py` | dbus-next portal RemoteDesktop+ScreenCast client (input), screenshot |
 | `execution/portal_daemon.py` / `portal_client.py` | Persistent portal session socket server and async client proxy |
@@ -206,7 +210,7 @@ in-flight OpenCode vision child process.
 | `execution/semantic.py` | AT-SPI semantic click/type using ref snapshots |
 | `observation/atspi_worker.py` | AT-SPI snapshots, deterministic resolver, Telegram chat row Press action |
 | `diagnostics/doctor.py` | 12 health checks, single JSON schema, CLI `voice-doctor --json`, saves latest report; AT-SPI probe isolated in a child process so dbind/GLib traps cannot crash the doctor |
-| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`), audio/VAD/queue/TTS integration, preview orb, drag + F8 keyboard/voice panel move with persisted position |
+| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`, state includes agent_session), audio/VAD/queue/TTS integration, preview orb, drag + F8 keyboard/voice panel move with persisted position; opens panel-lifetime agent session on run and closes/deletes it on destroy |
 | `server.py` | FastMCP server: AT-SPI/UI tools, portal/window/doctor/mouse/keyboard tools, policy audit |
 | `scripts/` | Launch/install/F9+F8 shortcuts/portal helper scripts, `panel_move_hotkey.sh`, `download_tts_voice.sh` |
 

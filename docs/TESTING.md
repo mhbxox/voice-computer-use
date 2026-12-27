@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 110 passed
+# 115 passed
 ```
 
 The suite includes:
@@ -19,7 +19,7 @@ The suite includes:
 | Orchestrator & security | `tests/test_orchestrator.py`, `tests/test_security.py`, `tests/test_voice_input.py`, `tests/test_wake_word.py`, `tests/test_planner.py` |
 | Doctor | `tests/test_doctor.py` (single JSON, 12 checks, summary math, no sensitive fields) |
 | TTS & Persian | `tests/test_tts.py` (engine detection, voice list, Persian Piper voice resolution, auto language selection, fallback, enabled/disabled worker callbacks) |
-| Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, persistent session reuse + short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, ask→approve/deny continuation, stop cancel, preview gating, agent toggle/unsafe action validation) |
+| Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, panel-lifetime persistent session lifecycle + stale cleanup + reuse across tasks + close/delete, short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, ask→approve/deny continuation, stop cancel, preview gating, agent toggle/unsafe action validation) |
 | Screen Help / Game Assist | `tests/test_vision_game.py` (vision guide/control prompts, JSON action parsing, screenshot→logical scaling, read-only help flow, bounded control loop, default confirmation + approve/execute, unsafe key rejection, toggles, cancellation after action, preview gating, TTS/game voice settings, STT game vocabulary + auto language) |
 | Panel UI | `tests/test_panel_ui.py` (176×36 pill, drag math, orb frames, settings panel toggles including Game Assist/TTS voice, queue execution, preview orb, TTS echo guard, F8 move mode + persisted `ui.panel_pos`, Stop cancels active task) |
 | AT-SPI/policy | `tests/test_phase1.py` (pruner redaction, policy allow/deny, write roots) |
@@ -37,7 +37,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 110 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 115 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
@@ -63,6 +63,10 @@ These require the real desktop session and hardware and are verified manually af
       sensitive send/delete, replies in Persian/English, shows orb acting + status step labels, and stops with
       ■ Stop or new typed instruction. Verify `agent.max_steps` limit + «ادامه بده», preview confirmation,
       ask pending clarification/deny, and `agent_action` audit entries. Test with both DeepSeek and Muse.
+- [ ] Panel-lifetime session: panel state socket shows `agent_session: ses_vcu_...` after startup; two
+      consecutive tasks use the same session id; closing the panel deletes `agent_session.json` and removes the
+      session from `opencode session list`; reopening creates a new session id; force-killing the panel and
+      reopening cleans the stale session.
 - [ ] Screen Help (read-only): with a game (e.g. DOS2 in Bottles) or Persian-translated tooltip visible, ask
       «این تولتیپ چیه؟» / «چطور برم توی Crafting؟»; verify reply language (Persian for Persian, English for
       English), English game terms kept, tooltip text read correctly. Test both DeepSeek and Muse Ember.

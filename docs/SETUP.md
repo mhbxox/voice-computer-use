@@ -202,6 +202,7 @@ Expected checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `
 | `PIPER_VOICES_DIR` | Override Piper voice directory (default `~/.local/share/piper-voices`) |
 | `VOICE_PLANNER_BACKEND` | Force planner `local` or `opencode` |
 | `VOICE_AGENT` | Set `0` to disable the free-form computer-use agent fallback |
+| `VOICE_AGENT_SESSION_PATH` | Override path of `agent_session.json` (panel-lifetime OpenCode session state) |
 | `VOICE_PLANNER` | Set `0` to disable model planner/agent fallback (rules/shortcuts only) |
 | `VOICE_PLANNER_MODEL` / `OLLAMA_URL` | Local Ollama model/URL |
 | `OBSIDIAN_VAULT` | Explicit Obsidian vault path (used for note creation) |
