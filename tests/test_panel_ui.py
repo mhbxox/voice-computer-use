@@ -557,3 +557,32 @@ def test_click_on_status_over_orb_overlay_and_on_orb_opens_entry():
     box._on_release(box.win, _Ev(35, 20, window=box.win.get_window()))
     assert box.stack.get_visible_child_name() == "entry"
     off.destroy()
+
+
+def test_force_kill_button_hard_kills_process(monkeypatch, tmp_path):
+    fb, off, box = _make_box()
+    box._control_socket_path = lambda: str(tmp_path / "panel.sock")
+    calls = []
+    from voice_computer_use.voice import orchestrator as orch
+    monkeypatch.setattr(orch, "force_kill_all", lambda: (calls.append("children"), 2)[1])
+    monkeypatch.setattr(fb.os, "kill", lambda pid, sig: calls.append(("kill", pid, sig)))
+    box._on_force_kill_clicked()
+    assert calls[0] == "children"
+    assert calls[1][0] == "kill" and calls[1][1] == __import__("os").getpid()
+    import signal
+    assert calls[1][2] == signal.SIGKILL
+    off.destroy()
+
+
+def test_kill_button_revealed_while_busy_and_hidden_after():
+    fb, off, box = _make_box()
+    assert box.kill_btn.get_visible() is False
+    box._apply_queue_state(1, True)
+    _flush()
+    assert box.kill_btn.get_visible() is True and box.stop_btn.get_visible() is True
+    box._cmd_queue.clear_pending()
+    box._apply_queue_state(0, False)
+    _flush()
+    assert box.stop_btn.get_visible() is False
+    assert box.kill_btn.get_visible() is False
+    off.destroy()

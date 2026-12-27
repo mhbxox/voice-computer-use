@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import signal
 import socket
 import sys
 import threading
@@ -144,6 +145,18 @@ button.circ.stop {
 
 button.circ.stop:hover {
   background-color: #ffffff;
+}
+
+button.circ.kill {
+  background-color: #e5484d;
+  border-color: #ff8a8d;
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 12px;
+}
+
+button.circ.kill:hover {
+  background-color: #ff6267;
 }
 
 button.brain {
@@ -1001,6 +1014,17 @@ class FloatingBox:
         self.stop_btn.connect("clicked", lambda *_: self._on_stop_clicked())
         self.pill.pack_start(self.stop_btn, False, False, 0)
 
+        self.kill_btn = Gtk.Button(label="!")
+        self.kill_btn.set_tooltip_text("فورس کیل کامل پنل (SIGKILL)")
+        self.kill_btn.set_valign(Gtk.Align.CENTER)
+        self.kill_btn.get_style_context().add_class("circ")
+        self.kill_btn.get_style_context().add_class("kill")
+        self.kill_btn.set_focus_on_click(False)
+        self.kill_btn.set_no_show_all(True)
+        self.kill_btn.set_visible(False)
+        self.kill_btn.connect("clicked", lambda *_: self._on_force_kill_clicked())
+        self.pill.pack_start(self.kill_btn, False, False, 0)
+
         self.brain_btn = Gtk.Button(label="q")
         self.brain_btn.set_tooltip_text("مغز: کلیک برای تغییر")
         self.brain_btn.set_valign(Gtk.Align.CENTER)
@@ -1236,7 +1260,7 @@ class FloatingBox:
         return (a.x <= px <= a.x + a.width) and (a.y <= py <= a.y + a.height)
 
     def _hit_interactive_child(self, px: float, py: float) -> bool:
-        for w in (self.mic_btn, self.stop_btn, self.brain_btn, self.settings_btn, self.close_btn):
+        for w in (self.mic_btn, self.stop_btn, self.kill_btn, self.brain_btn, self.settings_btn, self.close_btn):
             if self._point_in_widget(w, px, py):
                 return True
         if self.stack.get_visible_child_name() == "entry":
@@ -1839,8 +1863,14 @@ class FloatingBox:
         mem_btn.get_style_context().add_class("danger")
         mem_btn.set_focus_on_click(False)
         mem_btn.connect("clicked", lambda *_: self._clear_memory_from_panel())
+        kill_btn = Gtk.Button(label="Force Kill")
+        kill_btn.get_style_context().add_class("settings-action")
+        kill_btn.get_style_context().add_class("danger")
+        kill_btn.set_focus_on_click(False)
+        kill_btn.connect("clicked", lambda *_: self._on_force_kill_clicked())
         btns.pack_start(doc_btn, True, True, 0)
         btns.pack_start(mem_btn, True, True, 0)
+        btns.pack_start(kill_btn, True, True, 0)
         self.settings_box.pack_start(btns, False, False, 0)
 
         footnote = Gtk.Label(label="Changes are saved automatically")
@@ -2085,6 +2115,7 @@ class FloatingBox:
 
         def apply():
             self._show_reply(reply)
+            self.kill_btn.set_visible(False)
             if not self.recording:
                 self.stop_btn.set_visible(False)
                 self.status.set_text(_bidi_label_text("Ready"))
@@ -2158,7 +2189,11 @@ class FloatingBox:
         self._sync_dot()
         if self.busy and not self.recording:
             self._reveal(self.stop_btn)
+            self._reveal(self.kill_btn)
             self._set_orb_state(ORB_THINKING)
+        elif not self.busy and not self.recording:
+            self.stop_btn.set_visible(False)
+            self.kill_btn.set_visible(False)
         return False
 
     def _cancel_queue_and_speech(self) -> None:
@@ -2191,6 +2226,27 @@ class FloatingBox:
             self.stop_btn.set_visible(False)
             self._set_orb_state(ORB_WAITS)
             self._set_status("Stopped.")
+
+    def _on_force_kill_clicked(self, *_args) -> None:
+        """Hard-kill the whole assistant process tree immediately (SIGKILL)."""
+        try:
+            from voice_computer_use.voice import orchestrator as _orch
+            _orch.force_kill_all()
+        except Exception:
+            pass
+        try:
+            if self._control_sock is not None:
+                self._control_sock.close()
+        except Exception:
+            pass
+        try:
+            os.unlink(self._control_socket_path())
+        except OSError:
+            pass
+        try:
+            os.kill(os.getpid(), signal.SIGKILL)
+        except Exception:
+            os._exit(137)
 
     # --------------------------------------------------------------- voice
     def _wake_control(self, cmd: str, reason: str | None = None) -> None:
@@ -2557,6 +2613,7 @@ class FloatingBox:
                     break
                 try:
                     data = conn.recv(4096).decode(errors="ignore").strip()
+                    kill_after_reply = False
                     if data.startswith("{"):
                         try:
                             req = json.loads(data)
@@ -2586,6 +2643,12 @@ class FloatingBox:
                         elif cmd in ("cancel", "stop"):
                             GLib.idle_add(self._cancel_queue_and_speech)
                             resp = {"ok": True, "stopping": True}
+                        elif cmd == "close_panel":
+                            GLib.idle_add(lambda: (self.win.destroy(), False)[1])
+                            resp = {"ok": True, "closing": True}
+                        elif cmd == "force_kill":
+                            kill_after_reply = True
+                            resp = {"ok": True, "force_kill": True}
                         elif cmd == "state":
                             st = "recording" if self.recording else ("busy" if self.busy else "idle")
                             try:
@@ -2602,6 +2665,9 @@ class FloatingBox:
                         else:
                             resp = {"ok": False, "error": f"unknown cmd {cmd}"}
                         conn.sendall((json.dumps(resp) + "\n").encode())
+                        if kill_after_reply:
+                            time.sleep(0.05)
+                            self._on_force_kill_clicked()
                     elif data == "toggle":
                         GLib.idle_add(self._control_toggle)
                         conn.sendall(b"ok\n")

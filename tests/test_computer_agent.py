@@ -419,3 +419,65 @@ def test_new_panel_session_keeps_live_old_panel_session(monkeypatch, tmp_path):
     assert deleted == []  # live old background task keeps its session
     assert json.loads(state.read_text())["session_id"] == sid
     ca._LIFETIME_SESSION_ID = None
+
+
+def test_self_close_and_force_kill_voice_commands_avoid_agent(monkeypatch):
+    sent = []
+    monkeypatch.setattr(o, "_panel_control",
+                        lambda payload, timeout=1.2: (sent.append(payload) or {"ok": True}))
+    called = []
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (called.append(task) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "should not run"}))
+    r = o.handle_text("و پروسست رو ببند", execute=True)
+    assert r["intent"] == "force_kill" and r["ok"]
+    assert sent[-1]["cmd"] == "force_kill" and called == []
+    r2 = o.handle_text("پنل رو ببند", execute=True)
+    assert r2["intent"] == "close_panel" and r2["ok"]
+    assert sent[-1]["cmd"] == "close_panel" and called == []
+    # dry-run doesn't call socket
+    r3 = o.handle_text("کل پروسه رو فورس کیل کن", execute=False)
+    assert r3["intent"] == "force_kill" and r3.get("dry_run") and len(sent) == 2
+    # panel move still works as before
+    r4 = o.handle_text("پنل رو ببر بالا راست", execute=True, allow_planner=False)
+    assert r4["intent"] == "move_panel" and sent[-1]["cmd"] == "move_panel"
+
+
+def test_force_kill_all_kills_children_and_active_vision_procs(monkeypatch):
+    from voice_computer_use.voice import vision
+    killed = []
+
+    class _Child:
+        def __init__(self, pid): self.pid = pid
+        def kill(self): killed.append(("child", self.pid))
+
+    class _Me:
+        def children(self, recursive=True):
+            assert recursive is True
+            return [_Child(11), _Child(12)]
+
+    import psutil
+    monkeypatch.setattr(psutil, "Process", lambda pid: _Me())
+    monkeypatch.setattr(vision, "kill_all_active", lambda: 1)
+    n = o.force_kill_all()
+    assert killed == [("child", 11), ("child", 12)]
+    assert n == 3
+
+
+def test_vision_kill_all_active_sigkills_process_groups(monkeypatch):
+    from voice_computer_use.voice import vision
+    calls = []
+
+    class _Proc:
+        def __init__(self, pid): self.pid = pid
+        def kill(self): calls.append(("proc.kill", self.pid))
+
+    p1, p2 = _Proc(1234), _Proc(5678)
+    monkeypatch.setattr(vision, "_ACTIVE_PROCS", {p1, p2})
+    monkeypatch.setattr(vision.os, "killpg",
+                        lambda pid, sig: calls.append(("killpg", pid, int(sig))))
+    n = vision.kill_all_active()
+    assert n == 2
+    assert ("killpg", 1234, int(vision.signal.SIGKILL)) in calls
+    assert ("killpg", 5678, int(vision.signal.SIGKILL)) in calls

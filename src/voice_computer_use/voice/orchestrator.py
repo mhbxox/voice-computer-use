@@ -102,6 +102,30 @@ def clear_cancel() -> None:
     _ACTIVE_CANCEL.clear()
 
 
+def force_kill_all() -> int:
+    """Immediately SIGKILL child processes (agent/OpenCode/vision/TTS) of this panel process."""
+    _ACTIVE_CANCEL.set()
+    clear_pending_agent()
+    killed = 0
+    try:
+        from voice_computer_use.voice import vision
+        killed += int(vision.kill_all_active() or 0)
+    except Exception:
+        pass
+    try:
+        import psutil
+        me = psutil.Process(os.getpid())
+        for child in me.children(recursive=True):
+            try:
+                child.kill()
+                killed += 1
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return killed
+
+
 def interrupt_current() -> bool:
     """Interrupt only a long-running agent/game task (new user input takes priority)."""
     if _ACTIVE_TASK_KIND in ("agent", "game"):
@@ -705,6 +729,40 @@ def _panel_control(payload: dict, timeout: float = 1.2) -> dict | None:
         return None
 
 
+def _parse_panel_control_command(text: str) -> dict | None:
+    """Self-control commands: close/kill the assistant panel process (no model/agent needed)."""
+    low = text.lower()
+
+    def has(keys) -> bool:
+        for k in keys:
+            if any("a" <= ch <= "z" for ch in k):
+                if re.search(rf"(?<![a-z]){re.escape(k)}(?![a-z])", low):
+                    return True
+            elif k in low or k in text:
+                return True
+        return False
+
+    close_words = ("ببند", "بسته", "خاموش", "بکش", "close", "quit", "exit", "kill",
+                   "force", "فورس", "سیگکیل", "sigkill")
+    if not has(close_words):
+        return None
+    self_words = (
+        "پنل", "panel", "خودت", "yourself", "دستیار", "assistant", "voice-panel", "voice panel",
+        "پروسس", "پروسه", "process", "برنامه‌ت", "برنامه خودت", "برنامه‌ی خودت", "اپ خودت",
+        "فورس کیل", "force kill",
+    )
+    if not has(self_words):
+        return None
+    force_words = (
+        "پروسس", "پروسه", "process", "فورس", "force", "kill", "بکش", "سیگکیل", "sigkill",
+        "کلا", "کلاً", "کل ", "همه", "زور",
+    )
+    panel_word = has(("پنل", "panel"))
+    if has(force_words) or not panel_word:
+        return {"cmd": "force_kill", "action": "force_kill"}
+    return {"cmd": "close_panel", "action": "close_panel"}
+
+
 def _parse_panel_move_command(text: str) -> dict | None:
     low = text.lower()
     if "پنل" not in text and "panel" not in low:
@@ -1202,6 +1260,18 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
         return {"ok": ok, "intent": "move_panel", "where": pm["where"],
                 "reply": (f"Moved panel to {pm['where'].replace('-', ' ')}." if ok
                           else "Panel is not running.")}
+
+    # ---- 0b3) assistant self close / force-kill commands (never routed to the GUI agent) ----
+    pctl = _parse_panel_control_command(text)
+    if pctl:
+        action = pctl["action"]
+        if not execute:
+            return {"ok": True, "intent": action, "action": action, "dry_run": True, "reply": ""}
+        resp = _panel_control(pctl)
+        ok = bool(resp and resp.get("ok"))
+        reply = ("Force-killing assistant process." if action == "force_kill"
+                 else "Closing panel.") if ok else "Panel is not running."
+        return {"ok": ok, "intent": action, "action": action, "reply": reply}
 
     # ---- 0c) screen help / game assist (vision model + optional mouse/keyboard control) ----
     sp = _parse_screen_request(text)

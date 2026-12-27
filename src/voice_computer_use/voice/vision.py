@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -15,6 +16,36 @@ from voice_computer_use.voice import model_policy
 from voice_computer_use.voice import planner
 
 _PERSIAN_RE = re.compile(r"[\u0600-\u06FF]")
+_ACTIVE_PROCS: set = set()
+_PROCS_LOCK = threading.RLock()
+
+
+def _register_proc(proc) -> None:
+    with _PROCS_LOCK:
+        _ACTIVE_PROCS.add(proc)
+
+
+def _unregister_proc(proc) -> None:
+    with _PROCS_LOCK:
+        _ACTIVE_PROCS.discard(proc)
+
+
+def kill_all_active() -> int:
+    """Force-kill (SIGKILL) all active OpenCode vision child process groups."""
+    with _PROCS_LOCK:
+        procs = list(_ACTIVE_PROCS)
+    killed = 0
+    for proc in procs:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            killed += 1
+        except Exception:
+            try:
+                proc.kill()
+                killed += 1
+            except Exception:
+                pass
+    return killed
 
 
 def has_persian(text: str) -> bool:
@@ -166,27 +197,33 @@ def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
     out = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     err = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     try:
+        proc = None
         try:
             proc = subprocess.Popen(cmd, cwd="/tmp", stdout=out, stderr=err,
                                     text=True, start_new_session=True)
+            _register_proc(proc)
         except Exception as e:
             return {"ok": False, "error_code": "VISION_FAILED", "detail": str(e)[:200]}
         deadline = time.monotonic() + float(timeout)
         cancelled = False
         timed_out = False
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                cancelled = True
-                _stop_process(proc)
-                break
-            try:
-                proc.wait(timeout=0.15)
-                break
-            except subprocess.TimeoutExpired:
-                if time.monotonic() > deadline:
-                    timed_out = True
+        try:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
                     _stop_process(proc)
                     break
+                try:
+                    proc.wait(timeout=0.15)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() > deadline:
+                        timed_out = True
+                        _stop_process(proc)
+                        break
+        finally:
+            if proc is not None:
+                _unregister_proc(proc)
         out.seek(0)
         err.seek(0)
         stdout = out.read()
@@ -195,7 +232,7 @@ def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
     finally:
         out.close()
         err.close()
-    if cancelled:
+    if cancelled or (cancel_event is not None and cancel_event.is_set()):
         return {"ok": False, "error_code": "VISION_CANCELLED"}
     if timed_out:
         return {"ok": False, "error_code": "VISION_TIMEOUT"}
