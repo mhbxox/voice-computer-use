@@ -48,10 +48,12 @@ This assistant controls the desktop, so trust boundaries are explicit.
   «عامل کامپیوتر رو خاموش کن»), Screen Help (`game.screen_help_enabled`), or avoid OpenCode if screens may
   contain sensitive content.
 - **Panel-lifetime session**: while the panel is open, all agent tasks share one OpenCode session (its id is
-  stored in `~/.local/state/voice-computer-use/agent_session.json` with the panel pid). On panel close the
-  active task is cancelled, the session is deleted from OpenCode, and the state file is removed; a stale
-  session left by a killed panel is deleted on next startup. Close the panel if you want to drop the agent's
-  in-session context/history.
+  stored in `~/.local/state/voice-computer-use/agent_session.json` with the panel pid). Closing the panel with
+  no active task stops queued work, deletes the session from OpenCode, and removes the state file. If a task is
+  still running when the panel closes, the active task is intentionally allowed to finish with the session
+  intact (pending queued commands are dropped and panel UI/socket are removed); the session is deleted only
+  after the task completes. A stale session left by a killed panel is deleted on next startup. Close the panel
+  when idle if you want to drop the agent's in-session context/history immediately.
 - **Open-ended agent scope**: the free-form agent can click, move, drag, scroll, type, press keys/hotkeys, open
   http/https URLs, launch `.desktop` apps, wait, ask or finish. It cannot execute shell commands directly from
   the model: keys/hotkeys are restricted to short alphanumeric tokens, URLs must be http/https, and app ids

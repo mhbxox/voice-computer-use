@@ -65,7 +65,7 @@ your request (any language) ──► not a simple shortcut? ──► computer_
 - **Limits & config**: `agent.enabled` (voice: «عامل کامپیوتر رو خاموش/روشن کن», `computer agent off`),
   `agent.max_steps` (25), `agent.action_delay_s` (0.25), `agent.model` (`auto|deepseek|muse`),
   `agent.effort` (`auto|low|medium|high|max`, default `low`). At the step limit, say «ادامه بده» / `continue`
-  to resume with the previous action history. Each round-trip is one OpenCode vision call; one persistent OpenCode session stays open for the whole panel lifetime (opened when the panel starts, shared across all tasks, deleted when the panel closes) and the agent returns short action batches (up to 6 steps, e.g. click chat → click input → type → enter, optionally + done) so a typical task needs only 1–2 vision calls (~5–15s total instead of ~50s for 5 separate calls).
+  to resume with the previous action history. Each round-trip is one OpenCode vision call; one persistent OpenCode session stays open for the whole panel lifetime (opened when the panel starts, shared across all tasks; if you close the panel while a task is running, that task is allowed to finish and the session is deleted only after it completes) and the agent returns short action batches (up to 6 steps, e.g. click chat → click input → type → enter, optionally + done) so a typical task needs only 1–2 vision calls (~5–15s total instead of ~50s for 5 separate calls).
 - **Model overrides**: temporary overrides like «با میوز امبر این کار رو انجام بده» apply to the agent too.
 
 ## Voice/Text commands (fast shortcuts)

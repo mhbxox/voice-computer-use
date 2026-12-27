@@ -59,7 +59,7 @@
 | `~/.local/state/voice-computer-use/portal.sock` | Portal daemon RPC (`status`, `move`, `click`, `scroll`, `key`, `paste`, `type_unicode`, `shot`) |
 | `~/.local/state/voice-computer-use/wake.sock` | Wake daemon RPC (`status`, `pause`/`resume` with reason, `reload`, `shutdown`) |
 | `~/.local/state/voice-computer-use/conversation.json` | Shared conversation history (last turns across backends) |
-| `~/.local/state/voice-computer-use/agent_session.json` | Current panel-lifetime OpenCode session id + panel pid (`VOICE_AGENT_SESSION_PATH` override); removed & session deleted on panel close, stale sessions cleaned on next open |
+| `~/.local/state/voice-computer-use/agent_session.json` | Current panel-lifetime OpenCode session id + panel pid (`VOICE_AGENT_SESSION_PATH` override); removed & session deleted after panel close (after an active task finishes if one is running); stale sessions cleaned on next open |
 | `~/.local/state/voice-computer-use/recent_windows.json` | Recent window MRU for split-screen fallback |
 | `~/.local/state/voice-computer-use/doctor-latest.json` | Latest doctor JSON report |
 | `~/.local/state/voice-computer-use/portal_token.json` / `session_cast.json` | Portal restore token / stream metadata (private; do not commit) |
@@ -174,8 +174,11 @@ in-flight OpenCode vision child process.
 - **Computer-use agent**: task → screenshot/model/action loop (bounded) → `done`/`ask`/limit/cancel;
   `ask` stores `PendingAgent` and the next user reply resumes the task with prior action history; typed new
   input interrupts an active agent (`interrupt_current`); kill switch is checked every step. The panel
-  opens one OpenCode session at startup (`open_persistent_session`), all agent tasks/follow-ups reuse it,
-  and window destroy (`_cleanup_control`) cancels active work and deletes it (`close_persistent_session`).
+  opens one OpenCode session at startup (`open_persistent_session`), all agent tasks/follow-ups reuse it.
+  On window destroy (`_cleanup_control`): if no task is active, queued work stops and the session is deleted
+  immediately (`close_persistent_session`); if a task is active, queued follow-ups are dropped, the active
+  task is NOT cancelled, and the panel process stays alive after the window closes (`run()` waits via
+  `_finish_deferred_session_cleanup`) until the task finishes, then deletes the session and exits.
 - **Settings**: JSON atomic update + hot reload in panel tick (`assistant.json` mtime); UI switches/combos
   call `_on_setting_switch`/`_on_setting_combo`; wake toggle calls `wake_daemon.apply_enabled`.
 

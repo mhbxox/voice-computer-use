@@ -64,7 +64,9 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   (`scripts/kill-switch.sh`) is checked every step and returns `KILL_SWITCH_ACTIVE`.
 - **Persistent session / stale session**: the panel opens one OpenCode session on startup (state file
   `~/.local/state/voice-computer-use/agent_session.json`, shown as `agent_session` in panel `state`) and
-  deletes it on panel close. If a session gets slow/bloated after many tasks, close and reopen the panel to
+  deletes it on panel close—unless a task is still running, in which case the active task is allowed to finish
+  in the background first (pending queued commands are dropped, the panel process waits until the task ends,
+  then deletes the session; reopening the panel before that finishes may say it is still open). If a session gets slow/bloated after many tasks, close and reopen the panel to
   start fresh; if a killer/crash left `agent_session.json`, the next panel start deletes the stale session
   before creating a new one. If `opencode` reports an invalid/stale session mid-task, the agent rotates to a
   new session and retries with a full prompt.

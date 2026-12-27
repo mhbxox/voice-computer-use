@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 115 passed
+# 116 passed
 ```
 
 The suite includes:
@@ -37,7 +37,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 115 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 116 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
@@ -64,9 +64,12 @@ These require the real desktop session and hardware and are verified manually af
       ■ Stop or new typed instruction. Verify `agent.max_steps` limit + «ادامه بده», preview confirmation,
       ask pending clarification/deny, and `agent_action` audit entries. Test with both DeepSeek and Muse.
 - [ ] Panel-lifetime session: panel state socket shows `agent_session: ses_vcu_...` after startup; two
-      consecutive tasks use the same session id; closing the panel deletes `agent_session.json` and removes the
-      session from `opencode session list`; reopening creates a new session id; force-killing the panel and
-      reopening cleans the stale session.
+      consecutive tasks use the same session id; closing the panel when idle deletes `agent_session.json` and
+      removes the session from `opencode session list`; reopening creates a new session id; force-killing the
+      panel and reopening cleans the stale session.
+- [ ] Close panel during an active agent task: window/panel socket close immediately, task continues to
+      completion in background (check audit `agent_action` until `done`), session stays alive while running,
+      then `agent_session.json` disappears and session is deleted; pending queued commands are dropped.
 - [ ] Screen Help (read-only): with a game (e.g. DOS2 in Bottles) or Persian-translated tooltip visible, ask
       «این تولتیپ چیه؟» / «چطور برم توی Crafting؟»; verify reply language (Persian for Persian, English for
       English), English game terms kept, tooltip text read correctly. Test both DeepSeek and Muse Ember.
