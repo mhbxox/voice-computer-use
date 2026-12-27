@@ -214,7 +214,7 @@ Only two models: **DeepSeek V4.1 Flash** (`deepseek`) and **Muse Ember 1.1** (`m
 
 ## Keyboard controls inside panel
 
-- Click status pill → inline entry; type text; **Enter** sends; **Esc** clears/closes entry.
+- Click the status pill (anywhere on the pill) or the orb → inline entry with keyboard focus; type text; **Enter** sends; **Esc** clears/closes entry.
 - **F9** toggles recording / stops and sends.
 - **F8** toggles panel move mode (global shortcut installed by `scripts/install_cosmic_f9.sh`).
 - Settings panel: `Done` closes; dropdowns open dark menus; sliders/switches update immediately.

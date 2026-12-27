@@ -118,7 +118,7 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 | Type a new command while the agent runs | Interrupts the current agent task and runs the new instruction next |
 | **✕** | Close panel |
 | Brain chip **q** / **OC** | Toggle local qwen ↔ OpenCode planner |
-| Click status / type | Type a command inline, Enter sends, Esc cancels |
+| Click status pill or orb / type | Open the inline text entry (works anywhere on the pill, even over the orb overlay); Enter sends, Esc cancels |
 | Settings: **Done** | Close Settings panel |
 
 ### Example voice/text commands

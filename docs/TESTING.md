@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 119 passed
+# 120 passed
 ```
 
 The suite includes:
@@ -37,7 +37,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 119 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 120 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
