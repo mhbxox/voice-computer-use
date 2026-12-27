@@ -963,7 +963,7 @@ class FloatingBox:
         self.entry = Gtk.Entry()
         self.entry.get_style_context().add_class("pill-entry")
         self.entry.set_width_chars(5)
-        self.entry.set_placeholder_text("دستور بنویس…")
+        self.entry.set_placeholder_text("بنویس…")
         self.entry.set_alignment(1.0)
         self.entry.connect("changed", self._on_entry_changed)
         self.entry.connect("activate", self._on_entry_activate)
@@ -1248,10 +1248,13 @@ class FloatingBox:
         return False
 
     def _classify_zone(self, px: float, py: float) -> str | None:
-        if self._point_in_widget(self.orb_box, px, py):
-            return "orb"
+        # Check the pill BEFORE the orb overlay: the orb's 72x72 overlay box
+        # overlaps the left/top of the pill, and clicking the status label
+        # there must open the inline text entry instead of being swallowed.
         if self._point_in_widget(self.pill, px, py):
             return "status" if self.stack.get_visible_child_name() == "status" else "pill"
+        if self._point_in_widget(self.orb_box, px, py):
+            return "orb"
         if self.reply_holder.get_visible() and self._point_in_widget(self.reply_box, px, py):
             return "reply"
         if self.settings_holder.get_visible() and hasattr(self, "settings_box"):
@@ -1480,7 +1483,7 @@ class FloatingBox:
         self._cleanup_drag()
         if moved and self.layer and self._moved_by_user:
             self._save_panel_pos()
-        if was_click and zone == "status":
+        if was_click and zone in ("status", "orb"):
             self._enter_typing()
         return True
 
@@ -1649,6 +1652,16 @@ class FloatingBox:
         self.stack.set_visible_child_name("entry")
         if not self.recording and not self.busy:
             self._set_orb_state(ORB_WAITS)
+        if self.layer and GtkLayerShell is not None:
+            try:
+                # Layer-shell ON_DEMAND does not reliably get keyboard focus
+                # from a pointer click on COSMIC; request exclusive keyboard
+                # while typing and release it on Escape/Enter/focus-out.
+                GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+                if self._owns_window:
+                    self.win.present()
+            except Exception as e:
+                _debug(f"enter_typing keyboard mode failed: {e}")
         ok = self.entry.grab_focus()
         _debug(f"enter_typing grab_focus={ok}")
 
@@ -1680,7 +1693,7 @@ class FloatingBox:
 
     def _on_entry_focus_out(self, widget, event):
         if not self.entry.get_text().strip():
-            self._leave_typing(release_focus=False)
+            self._leave_typing(release_focus=True)
         return False
 
     def _on_entry_activate(self, entry):

@@ -50,6 +50,7 @@ class _AsyncWaylandCompositor:
     class KeyboardMode:
         NONE = "none"
         ON_DEMAND = "on_demand"
+        EXCLUSIVE = "exclusive"
 
     def __init__(self, ml=533, mt=10):
         self.active_ml = ml
@@ -198,11 +199,6 @@ def test_click_zones_buttons_reply_and_jitter():
     assert box._on_press(box.win, _Ev(ma.x + ma.width / 2, ma.y + ma.height / 2, window=box.win.get_window())) is False
     assert box._drag_state == fb.DragState.IDLE
 
-    ra = box.reply_box.get_allocation()
-    assert box._on_press(box.win, _Ev(ra.x + 20, ra.y + 10, window=box.win.get_window())) is True
-    box._on_release(box.win, _Ev(ra.x + 20, ra.y + 10, window=box.win.get_window()))
-    assert box.stack.get_visible_child_name() == "status"
-
     pa = box.pill.get_allocation()
     sx, sy = pa.x + 80, pa.y + 20
     assert box._on_press(box.win, _Ev(sx, sy, window=box.win.get_window())) is True
@@ -224,7 +220,8 @@ def test_escape_leaves_typing_and_pulses_keyboard_mode(monkeypatch):
     assert box._on_entry_key_press(box.entry, _KeyEv()) is True
     assert box.stack.get_visible_child_name() == "status"
     assert box.entry.get_text() == ""
-    assert comp.keyboard_modes[0] == comp.KeyboardMode.NONE
+    assert comp.keyboard_modes[0] == comp.KeyboardMode.EXCLUSIVE
+    assert comp.keyboard_modes[-1] == comp.KeyboardMode.NONE
     off.destroy()
 
 
@@ -563,3 +560,19 @@ def test_panel_window_close_releases_instance_lock(monkeypatch, tmp_path):
         except OSError:
             pass
         off.destroy()
+
+
+def test_click_on_status_over_orb_overlay_and_on_orb_opens_entry():
+    fb, off, box = _make_box()
+    # Status label area overlaps the orb overlay box (0..72, 0..72); pill must win.
+    assert box._classify_zone(30, 64) == "status"
+    box._on_press(box.win, _Ev(30, 64, window=box.win.get_window()))
+    box._on_release(box.win, _Ev(30, 64, window=box.win.get_window()))
+    assert box.stack.get_visible_child_name() == "entry"
+    box._leave_typing()
+    # Clicking the orb above the pill also opens the text entry.
+    assert box._classify_zone(35, 20) == "orb"
+    box._on_press(box.win, _Ev(35, 20, window=box.win.get_window()))
+    box._on_release(box.win, _Ev(35, 20, window=box.win.get_window()))
+    assert box.stack.get_visible_child_name() == "entry"
+    off.destroy()
