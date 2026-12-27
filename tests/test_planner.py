@@ -109,6 +109,7 @@ def test_opencode_planner_uses_low_effort_for_execution(monkeypatch):
         seen["cmd"] = cmd
         return R()
 
+    monkeypatch.setattr(planner.shutil, "which", lambda name: "/usr/bin/opencode")
     monkeypatch.setattr(planner.subprocess, "run", fake_run)
     plan = planner._plan_opencode("تلگرام رو باز کن", cfg, timeout=5)
     assert plan and plan["intent"] == "app_launch"
