@@ -2638,9 +2638,33 @@ class FloatingBox:
             pass
         return False
 
+    def _release_panel_instance_lock(self) -> None:
+        if not self._owns_window:
+            return
+        fd_raw = os.environ.pop("VOICE_PANEL_LOCK_FD", None)
+        if not fd_raw:
+            return
+        try:
+            import fcntl
+            fd = int(fd_raw)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
     def _cleanup_control(self, *_args) -> None:
         self.recording = False
         self._closing = True
+        # Release the launcher instance lock immediately on window close: a
+        # background task may keep this process alive, but it must not block
+        # reopening the panel window.
+        self._release_panel_instance_lock()
         active = False
         try:
             active = bool(self._cmd_queue.active())

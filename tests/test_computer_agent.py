@@ -373,3 +373,35 @@ def test_agent_tasks_share_one_panel_session_until_closed(monkeypatch, tmp_path)
     assert "new task" in model_calls[1]["prompt"].lower()
     ca.close_persistent_session(delete=True)
     assert deleted == [sid] and not state.exists()
+
+
+def test_old_background_session_close_preserves_new_panel_state(monkeypatch, tmp_path):
+    state = tmp_path / "agent_session.json"
+    monkeypatch.setenv("VOICE_AGENT_SESSION_PATH", str(state))
+    deleted = []
+    monkeypatch.setattr(ca, "_delete_opencode_session",
+                        lambda sid: (deleted.append(sid), True)[1])
+    # A new panel opened while the old panel's task is still finishing:
+    # state file now belongs to the new panel, old process still has old id.
+    state.write_text(json.dumps({"session_id": "ses_new_panel", "pid": 12345}))
+    ca._LIFETIME_SESSION_ID = "ses_old_background"
+    closed = ca.close_persistent_session(delete=True)
+    assert closed == "ses_old_background"
+    assert deleted == ["ses_old_background"]
+    assert json.loads(state.read_text())["session_id"] == "ses_new_panel"
+    ca._LIFETIME_SESSION_ID = None
+
+
+def test_new_panel_session_keeps_live_old_panel_session(monkeypatch, tmp_path):
+    import os
+    state = tmp_path / "agent_session.json"
+    monkeypatch.setenv("VOICE_AGENT_SESSION_PATH", str(state))
+    deleted = []
+    monkeypatch.setattr(ca, "_delete_opencode_session",
+                        lambda sid: (deleted.append(sid), True)[1])
+    state.write_text(json.dumps({"session_id": "ses_old_running", "pid": os.getpid()}))
+    sid = ca.open_persistent_session()
+    assert sid != "ses_old_running" and sid.startswith("ses_vcu_")
+    assert deleted == []  # live old background task keeps its session
+    assert json.loads(state.read_text())["session_id"] == sid
+    ca._LIFETIME_SESSION_ID = None

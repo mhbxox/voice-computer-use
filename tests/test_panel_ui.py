@@ -529,3 +529,37 @@ def test_panel_cleanup_defers_session_close_until_active_task_finishes(monkeypat
     assert q.stopped is True and events == [("close", True)]
     assert box._defer_session_close is False
     off.destroy()
+
+
+def test_panel_window_close_releases_instance_lock(monkeypatch, tmp_path):
+    import fcntl
+    import os
+    from voice_computer_use.voice import computer_agent as ca
+    from voice_computer_use.voice import orchestrator as orch
+
+    fb, off, box = _make_box()
+    box._owns_window = True
+    box._control_socket_path = lambda: str(tmp_path / "panel.sock")
+    lock_path = tmp_path / "panel.lock"
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        monkeypatch.setenv("VOICE_PANEL_LOCK_FD", str(fd))
+        monkeypatch.setattr(orch, "cancel_current", lambda: True)
+        monkeypatch.setattr(ca, "close_persistent_session", lambda delete=True: "ses_x")
+        box._cleanup_control()
+        assert "VOICE_PANEL_LOCK_FD" not in os.environ
+        with pytest.raises(OSError):
+            os.fstat(fd)  # old fd closed
+        fd2 = os.open(lock_path, os.O_RDWR)
+        try:
+            fcntl.flock(fd2, fcntl.LOCK_EX | fcntl.LOCK_NB)  # lock released
+            fcntl.flock(fd2, fcntl.LOCK_UN)
+        finally:
+            os.close(fd2)
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        off.destroy()
