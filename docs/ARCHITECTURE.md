@@ -55,7 +55,7 @@
 | --- | --- |
 | `~/.config/voice-computer-use/assistant.json` | Runtime settings (`config/settings.py`), hot-reloaded; atomic save |
 | `~/.config/voice-computer-use/planner.json` | Planner backend/model/timeout (`voice/planner.py`) |
-| `~/.local/state/voice-computer-use/panel.sock` | Panel control socket: plain `toggle`/`state` (F9 script) and JSON `wake_trigger`, `state`, `start_listening`, `reload_config`, `doctor` |
+| `~/.local/state/voice-computer-use/panel.sock` | Panel control socket: plain `toggle`/`state` and JSON `wake_trigger`, `state`, `start_listening`, `reload_config`, `move_mode` (F8), `move_panel`, `cancel`/`stop`, `doctor` |
 | `~/.local/state/voice-computer-use/portal.sock` | Portal daemon RPC (`status`, `move`, `click`, `scroll`, `key`, `paste`, `type_unicode`, `shot`) |
 | `~/.local/state/voice-computer-use/wake.sock` | Wake daemon RPC (`status`, `pause`/`resume` with reason, `reload`, `shutdown`) |
 | `~/.local/state/voice-computer-use/conversation.json` | Shared conversation history (last turns across backends) |
@@ -63,6 +63,8 @@
 | `~/.local/state/voice-computer-use/doctor-latest.json` | Latest doctor JSON report |
 | `~/.local/state/voice-computer-use/portal_token.json` / `session_cast.json` | Portal restore token / stream metadata (private; do not commit) |
 | `logs/audit-YYYY-MM-DD.jsonl` (default) | Policy audit log (gitignored) |
+| `/tmp/opencode/screen-latest.png` | Latest Screen Help/Game Assist screenshot (overwritten on each capture) |
+| `~/.local/share/piper-voices/` | Piper `.onnx` + `.onnx.json` voices (Persian `fa_IR-amir-medium`, English optional) |
 | `/tmp/opencode/` | Panel/portal/wake logs and temp WAV files |
 
 ## Audio & command pipeline
@@ -93,6 +95,36 @@ orchestrator.handle_text(text, execute=True, on_progress)
    └─ if tts.enabled: TTSWorker.speak(reply) → echo guard pauses wake/mic while speaking
 ```
 
+### Screen Help / Game Assist pipeline
+
+```text
+trusted voice/text: "این تولتیپ چیه؟" / "خودت برو توی منوی Skills و بازش کن"
+   │
+   ▼ orchestrator._parse_screen_request → guide vs control
+screen_capture.capture_screenshot()
+   │  portal_client DaemonPortalProxy.screenshot() → /tmp/opencode/screen-latest.png (+WxH via PIL)
+   ▼
+vision.analyze_screen(question, image, mode=guide|control, history)
+   │  opencode run --format json --model <deepseek|muse>#<effort> --file <png> <prompt>
+   │  child process group with timeout + cancel_event (■ Stop)
+   ▼
+guide: Persian/English explanation (read-only)
+control loop (bounded max_steps=1..10, action_delay_s):
+   parse ONE JSON action {click|move|key|wait|ask|done}
+   validate/clamp screenshot-pixel coords → screenshot_to_logical() (1920×1080 → 1536×864)
+   execute voice_input.click/move/press_keys (portal move + uinput mouse/keyboard)
+   audit "game_control" → fresh screenshot → next model step
+   (control imperatives require confirmation preview by default: game.control_confirm=true;
+    keys limited to a single safe token, no model-supplied modifier combos)
+```
+
+Panel movement uses `GtkLayerShell` left/top margins (not pointer drag) so F8/voice move works while a game
+captures the mouse; `ui.panel_pos` persists `{ml, mt}` in `assistant.json`. F8 sends
+`{"cmd":"move_mode"}` via `panel_move_hotkey.sh`; arrows/WASD adjust margins, Shift = 80px, Enter/Esc exits.
+The Stop button calls `orchestrator.cancel_current()` (sets the module cancel event) in addition to clearing
+the command queue and stopping TTS; the control loop checks it between steps, during waits, and kills an
+in-flight OpenCode vision child process.
+
 ### State machines
 
 - **Orb/panel**: `listening` (idle) → `hearing` (recording) / `thinking` (STT/plan) → `acting` (side-effect
@@ -110,19 +142,21 @@ orchestrator.handle_text(text, execute=True, on_progress)
 
 | Module | Responsibility |
 | --- | --- |
-| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice), merge/atomic save/mtime cache |
+| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice, game incl. control_confirm/max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
 | `security/policy.py` | Trusted intent boundary, allow/deny policy, write path rules, kill switch `/run/user/<uid>/computer-use.kill`, audit JSONL |
 | `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
 | `voice/stt.py` | faster-whisper Persian turbo int8, CUDA/CPU fallback, WAV transcription |
 | `voice/audio_capture.py` | `VADTracker` (webrtcvad + adaptive RMS), `microphone_probe` for doctor |
 | `voice/command_queue.py` | Bounded FIFO queue + single sequential worker, cancel pending, depth callbacks |
 | `voice/wake_daemon.py` | openWakeWord daemon, model selection, control socket, panel trigger/launch, patience/cooldown |
-| `voice/tts.py` | `TTSWorker` local offline speech (Piper if configured else `spd-say`/`espeak-ng`), cancel/echo callbacks |
+| `voice/tts.py` | `TTSWorker` local offline speech: Piper English/Persian voice resolution (`fa_IR-amir-medium`, optional `en_US-lessac-medium`), script-aware `auto`/`fa`/`en` selection, `spd-say -l fa/en`/`espeak-ng` fallback, cancel/echo callbacks |
 | `voice/memory.py` | Shared conversation JSON history (last turns, backend-agnostic), clear, prompt formatting |
 | `voice/model_policy.py` | Allowed models (DeepSeek V4.1 Flash, Muse Ember 1.1; no DeepSeek Pro), effort policy, `auto` heuristic, per-task resolution, default persistence |
 | `voice/planner.py` | qwen/Ollama JSON planner + OpenCode CLI planner (`--format json`), schema validation, `_plan_to_command`, `chat_reply` with history + model/effort |
-| `voice/orchestrator.py` | Intent rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, planner fallback, chat fallback, memory recording |
+| `voice/orchestrator.py` | Intent rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, planner fallback, chat fallback, memory recording; Screen Help/Game Assist join + bounded control loop, panel-move commands, active-task cancellation |
 | `voice/replies.py` | English reply templates |
+| `voice/vision.py` | OpenCode `--file` screenshot Q&A prompts (guide/control), Persian-aware reply language, action JSON parsing, cancellable/timeout-guarded CLI child process |
+| `execution/screen_capture.py` | Portal `shot` screenshot → `/tmp/opencode/screen-latest.png`, size detection via PIL, physical-pixel → logical-coordinate conversion |
 | `execution/portal_input.py` | dbus-next portal RemoteDesktop+ScreenCast client (input), screenshot |
 | `execution/portal_daemon.py` / `portal_client.py` | Persistent portal session socket server and async client proxy |
 | `execution/protocols/` | Generated Wayland/COSMIC protocol bindings (pywayland) for toplevel info/management, workspace, foreign toplevel |
@@ -133,10 +167,10 @@ orchestrator.handle_text(text, execute=True, on_progress)
 | `execution/bridges.py` | App launch/focus/close, window manage/snap, file write, Obsidian note, OpenCode CLI prompt (allowlist), Brave URL, recent window MRU |
 | `execution/semantic.py` | AT-SPI semantic click/type using ref snapshots |
 | `observation/atspi_worker.py` | AT-SPI snapshots, deterministic resolver, Telegram chat row Press action |
-| `diagnostics/doctor.py` | 12 health checks, single JSON schema, CLI `voice-doctor --json`, saves latest report |
-| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards, control socket, audio/VAD/queue/TTS integration, preview orb, drag |
+| `diagnostics/doctor.py` | 12 health checks, single JSON schema, CLI `voice-doctor --json`, saves latest report; AT-SPI probe isolated in a child process so dbind/GLib traps cannot crash the doctor |
+| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`), audio/VAD/queue/TTS integration, preview orb, drag + F8 keyboard/voice panel move with persisted position |
 | `server.py` | FastMCP server: AT-SPI/UI tools, portal/window/doctor/mouse/keyboard tools, policy audit |
-| `scripts/` | Launch/install/F9/portal helper scripts |
+| `scripts/` | Launch/install/F9+F8 shortcuts/portal helper scripts, `panel_move_hotkey.sh`, `download_tts_voice.sh` |
 
 ## COSMIC/Wayland notes
 

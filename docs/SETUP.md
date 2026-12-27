@@ -13,6 +13,7 @@ sudo apt install -y \
   speech-dispatcher speech-dispatcher-espeak-ng \
   gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 gir1.2-pango-1.0 \
   gir1.2-gtklayershell-0.1 gir1.2-atspi-2.0 \
+  at-spi2-core gsettings-desktop-schemas \
   pipewire-audio-client-libraries wtype ffmpeg
 ```
 
@@ -21,7 +22,9 @@ sudo apt install -y \
 - `libportaudio2` is needed by `sounddevice` (microphone capture).
 - `speech-dispatcher` / `speech-dispatcher-espeak-ng` provide offline `spd-say` fallback TTS.
 - `gir1.2-gtklayershell-0.1` is required for the floating panel (GTK3 layer shell).
-- `gir1.2-atspi-2.0` enables accessibility-based semantic UI control and Telegram chat search.
+- `gir1.2-atspi-2.0` enables accessibility-based semantic UI control and Telegram chat search;
+  `at-spi2-core` and `gsettings-desktop-schemas` keep the AT-SPI bus launcher healthy (the doctor probes it in
+  a child process so a missing bus never crashes diagnostics).
 - `wtype` is optional for Wayland typing experiments (the assistant uses its own portal/uinput input path).
 - `ffmpeg` is optional (some audio playback utilities); not required for core features.
 
@@ -87,15 +90,28 @@ Available models in the installed package: `hey_jarvis`, `alexa`, `hey_mycroft`,
 Default is `hey_jarvis` (phrase: “hey jarvis”). The daemon is `voice/wake_daemon.py`; it loads only the
 selected model on demand.
 
-### Optional TTS voice (Piper)
+### Optional TTS voice (Piper English/Persian)
 
-TTS works out of the box with `spd-say` (speech-dispatcher). For higher-quality neural voices, install Piper
-(`https://github.com/rhasspy/piper` / `pip install piper-tts` or standalone `piper` binary) and download an
-ONNX voice from `https://huggingface.co/rhasspy/piper-voices` (for example `en_US-lessac-medium.onnx` plus its
-`.json` config). Put the voice path in the TTS voice setting, or keep `spd-say` fallback. Test:
+TTS works out of the box with `spd-say` (speech-dispatcher; Persian voices are available via `-l fa`).
+`uv sync` installs `piper-tts`; for much better quality download a Piper voice (~61 MB for Persian
+`fa_IR-amir-medium`, or English `en_US-lessac-medium`) from `rhasspy/piper-voices`:
 
 ```bash
+./scripts/download_tts_voice.sh fa_IR-amir-medium
+# optional English neural voice:
+./scripts/download_tts_voice.sh en_US-lessac-medium
+```
+
+Voices are stored in `~/.local/share/piper-voices/` (override with `PIPER_VOICES_DIR=/path`). Settings →
+TTS voice defaults to `auto` (Persian text → Persian Piper voice, English → English Piper voice if present,
+otherwise `spd-say`). Choosing `fa` forces Persian Piper for all replies (including English game terms);
+`en` forces English. Test:
+
+```bash
+printf 'سلام، این یک آزمایش صدای فارسی است.' | .venv/bin/piper \
+  --model ~/.local/share/piper-voices/fa_IR-amir-medium.onnx --output-file /tmp/fa-test.wav
 spd-say -w -l en "Voice assistant ready"
+spd-say -w -l fa "دستیار صوتی آماده است"
 ```
 
 ### Optional micro-agent (Minico)
@@ -128,13 +144,16 @@ It installs:
 - default configs (only if missing) → `~/.config/voice-computer-use/{assistant,planner}.json`
 - reloads/enables/starts `voice-wake-word.service`
 
-Optional global **F9** cycle (closed → open panel; idle → record; recording → stop/send):
+Optional global **F9** cycle (closed → open panel; idle → record; recording → stop/send) and **F8**
+panel move mode (arrows/WASD move, Shift faster, Enter/Esc done — works when a game captures the mouse):
 
 ```bash
 ./scripts/install_cosmic_f9.sh   # backs up ~/.config/cosmic/.../Shortcuts/v1/custom first
 ```
 
-It only adds the shortcut if F9 is not already present; check the printed backup path if you need to revert.
+It adds missing F9/F8 shortcuts and backs up the COSMIC custom shortcuts file first. F8 calls
+`scripts/panel_move_hotkey.sh` (sends `{"cmd":"move_mode"}` to `panel.sock`); the panel persists its position
+in `assistant.json` under `ui.panel_pos`.
 
 ## 4. Portal input daemon (RemoteDesktop + ScreenCast)
 
@@ -171,6 +190,7 @@ Expected checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `
 | `VOICE_ASSISTANT_CONFIG` | Override path to `assistant.json` |
 | `VOICE_PLANNER_CONFIG` | Override path to `planner.json` |
 | `VOICE_MEMORY_PATH` | Override path to `conversation.json` |
+| `PIPER_VOICES_DIR` | Override Piper voice directory (default `~/.local/share/piper-voices`) |
 | `VOICE_PLANNER_BACKEND` | Force planner `local` or `opencode` |
 | `VOICE_PLANNER_MODEL` / `OLLAMA_URL` | Local Ollama model/URL |
 | `OBSIDIAN_VAULT` | Explicit Obsidian vault path (used for note creation) |
@@ -179,6 +199,7 @@ Expected checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `
 | `COMPUTER_USE_LOG_DIR` | Audit log directory (default `logs/` ignored by git) |
 | `PANEL_DEBUG=1` | Panel debug messages to stderr |
 | `VOICE_MICRO_LLAMA_SERVER`, `VOICE_MICRO_MODEL` | Optional micro-agent paths |
+| `STT_MODEL` | Override faster-whisper model id (default Persian turbo int8) |
 
 ## 7. Uninstall / reset
 

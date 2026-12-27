@@ -41,12 +41,45 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   paused while panel records/TTS speaks. Saying wake word with panel closed launches
   `scripts/launch_panel.sh --start-listening` (check `/tmp/opencode/panel-launch.log`).
 
+## Screen Help / Game Assist
+
+- **`SCREEN_HELP_DISABLED` / `GAME_CONTROL_DISABLED`**: enable in Settings → Game Assist or say «راهنمای بازی
+  رو روشن کن» / «کنترل بازی رو روشن کن».
+- **`SCREENSHOT_FAILED` / portal error**: Screen Help uses `portal.sock` (`shot`); run `voice-doctor --json`
+  and ensure the portal daemon is paired/running (`./scripts/start_portal_daemon.sh`). The daemon holds the
+  ScreenCast stream used for screenshots.
+- **`OPENCODE_NOT_FOUND` / `VISION_CLI_ERROR` / `VISION_TIMEOUT`**: install/authenticate the `opencode` CLI and
+  verify `opencode models | grep -E 'deepseek|muse'`; vision uses `opencode run --format json --model
+  <model>#<effort> --file <png>`. First call can be slow; timeout is 120s. Choose `game.model`/`game.effort`
+  in Settings or `assistant.json` (DeepSeek V4.1 Flash or Muse Ember 1.1; DeepSeek Pro rejected).
+- **Wrong language / missing game terms**: Screen Help answers Persian for Persian questions and English for
+  English; it keeps English game/UI terms. If model output is unclear, ask a more specific question or try
+  the other vision model.
+- **Control doesn't click where expected**: coordinates returned by the model are screenshot pixels and are
+  scaled to COSMIC logical coords (e.g. 1920×1080 screenshot → 1536×864 logical at 125%). Requires portal
+  input + `/dev/uinput`; check `voice-doctor`. In games that capture the mouse, keyboard actions or the fresh
+  screenshot step may be needed; model is prompted to prefer keys/menus when pointer is locked. Panel move
+  mode (F8) works regardless.
+- **Stop / cancel**: press ■ Stop on the panel (visible while busy) or send `{"cmd":"stop"}` / `{"cmd":"cancel"}`
+  to `panel.sock`; this cancels the loop, clears the queue and kills an in-flight vision CLI call.
+- **Confirmation / preview**: Game Assist control asks for confirmation by default (`game.control_confirm=true`);
+  approve with `yes`/`بله`, deny with `no`/`لغو`. Toggle "Confirm control steps" in Settings or say «تایید
+  کنترل بازی رو خاموش کن» to run control requests directly (preview mode still gates when enabled).
+- **Unexpected spam of inputs**: set `game.assist_control_enabled=false` / `game.max_steps=1`; audit log
+  `logs/audit-*.jsonl` has `game_control` entries.
+
 ## TTS
 
 - **No audio**: default `spd-say` requires `speech-dispatcher` (+ espeak-ng backend packages); test
-  `spd-say -w -l en "hello"`. TTS is off by default — turn on in Settings or say «صدا رو روشن کن».
-- **Piper voice**: install `piper` binary + `.onnx` voice model; set TTS voice to path/label in Settings;
-  otherwise fallback to `spd-say`. Echo guard pauses mic/wake during speech.
+  `spd-say -w -l en "hello"` / `spd-say -w -l fa "سلام"`. TTS is off by default — turn on in Settings or say
+  «صدا رو روشن کن».
+- **Persian Piper voice**: download with `./scripts/download_tts_voice.sh fa_IR-amir-medium` (saved to
+  `~/.local/share/piper-voices/`, override with `PIPER_VOICES_DIR`). `piper` binary comes from `piper-tts`
+  (`uv sync`). `tts.voice=auto` selects Persian for Persian text, English for English (if English Piper voice
+  absent it falls back to `spd-say`); `fa` forces Persian Piper, `en` forces English; specific voice names pick
+  that `.onnx`. Set in Settings → TTS voice or say «صدای فارسی رو انتخاب کن». Check `voice-doctor` tts detail.
+- **Piper produces no sound**: verify `piper --model <voice.onnx> --output-file /tmp/x.wav` works and a player
+  (`pw-play`/`paplay`/`aplay`) exists; otherwise fallback to `spd-say`. Echo guard pauses mic/wake during speech.
 
 ## Planner / OpenCode / models
 
@@ -66,6 +99,14 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   single-instance lock `/tmp/opencode/voice-panel-instance.lock`; kill duplicates `pkill -f voice-panel`.
 - **F9 doesn't work**: `./scripts/install_cosmic_f9.sh` (backs up COSMIC custom shortcuts file); ensure F9 not
   already bound; test `wtype -k F9` or press F9. Shortcut calls `scripts/panel_hotkey.sh` (uses `panel.sock`).
+- **F8 / panel move doesn't work**: rerun `./scripts/install_cosmic_f9.sh` to add F8 (calls
+  `scripts/panel_move_hotkey.sh` → `{"cmd":"move_mode"}`); in move mode use arrows/WASD, Shift = faster,
+  Enter/Esc = done. Voice «پنل رو ببر بالا راست» sends `move_panel` to `panel.sock`. Saved position is
+  `ui.panel_pos` in `assistant.json`; delete that key to reset to top-center.
+- **Panel launcher says already open / won't start**: check for a stale lock holder with
+  `fuser -v /tmp/opencode/voice-panel-instance.lock` and a running `voice-panel`; the portal daemon is launched
+  with the lock fd closed so it no longer holds the launcher lock. Remove the lock file only if no panel is
+  running.
 - **Settings panel**: toggle button `⋯`; dropdown menus styled dark; changes saved automatically to
   `assistant.json`; wake toggle controls wake daemon via `wake.sock`.
 - **Preview stuck**: pending preview expires after 120s automatically; say `yes`/«تایید» or `no`/«لغو»;
@@ -73,8 +114,10 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
 
 ## AT-SPI / Telegram / Obsidian
 
-- **AT-SPI fail**: `gir1.2-atspi-2.0` + `at-spi2-core` session bus; accessibility enabled in COSMIC. doctor
-  `atspi_bus` reports accessible app count. Telegram search needs Telegram accessibility labels.
+- **AT-SPI fail**: `gir1.2-atspi-2.0` + `at-spi2-core` + `gsettings-desktop-schemas` (missing schemas make the
+  AT-SPI bus launcher trap; doctor now probes in a subprocess and reports the failure safely). Accessibility
+  enabled in COSMIC; doctor `atspi_bus` reports accessible app count. Telegram search needs Telegram
+  accessibility labels.
 - **Obsidian vault not found**: set `OBSIDIAN_VAULT=/path/to/vault` if auto-detect fails (looks for `.obsidian`
   under `~/Documents`).
 - **Policy denied**: check `config/policy.toml` allowed apps/write roots; logs in `logs/audit-*.jsonl`.

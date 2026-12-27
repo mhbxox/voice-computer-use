@@ -5,7 +5,8 @@
 A local-first, Persian/English voice & text assistant for **Pop!_OS 24.04 / COSMIC / Wayland**.
 It floats in a compact Skydive-style layer-shell panel, listens with a local Persian Whisper model,
 plans commands with a local qwen model or OpenCode (DeepSeek / Muse Ember), controls apps, windows,
-mouse/keyboard, files, Obsidian, Telegram and Brave, and can speak replies with offline TTS.
+mouse/keyboard, files, Obsidian, Telegram and Brave, reads game/desktop screens with vision models for
+**Screen Help / Game Assist**, and can speak replies with offline English/Persian TTS.
 
 > Everything sensitive stays local by default: no cloud STT/TTS, no clipboard exfiltration, policy-gated
 > actions, kill switch and audit logs. See [docs/SECURITY.md](docs/SECURITY.md).
@@ -15,14 +16,25 @@ mouse/keyboard, files, Obsidian, Telegram and Brave, and can speak replies with 
 ## Features
 
 - **Floating panel**: GTK3 + `GtkLayerShell` pill (`176×36`), animated orb states (`listening`, `hearing`,
-  `thinking`, `acting`, `done`, `waits`), English reply capsule, inline text entry, F9/global socket control.
+  `thinking`, `acting`, `done`, `waits`), reply capsule, inline text entry, F9/global socket control.
+  **F8** enters keyboard **move mode** (arrows/WASD, Shift = faster, Enter/Esc) because the mouse is captured
+  inside games; position persists in `ui.panel_pos`. Voice/preset moves work too (e.g. «پنل رو ببر بالا راست»).
 - **Wake word**: offline `openWakeWord` daemon (`hey jarvis` default, selectable pretrained models:
   `hey_jarvis`, `alexa`, `hey_mycroft`, `timer`, `weather`). If the panel is closed, wake opens it and starts
   listening; if open, it starts listening. Pauses automatically while recording/TTS speaks.
 - **Hands-free voice**: VAD endpointing (trailing silence auto-stop, max duration, initial silence timeout),
   continuous listening with a bounded FIFO command queue executed sequentially while listening continues.
-- **English replies + optional TTS**: all panel replies are English; offline TTS via Piper (if installed)
-  or `spd-say`/`espeak-ng`, toggleable with voice selection and echo guard.
+- **Replies + offline TTS**: panel/command replies are English; Screen Help answers in Persian when asked in
+  Persian and keeps English game terms. Optional TTS uses Piper voices (including Persian
+  `fa_IR-amir-medium`, ~61 MB) with automatic Persian/English script selection, or `spd-say`/`espeak-ng`
+  fallback; toggleable in Settings/voice with voice selection and echo guard.
+- **Screen Help / Game Assist (generic, not game-specific)**: takes a portal screenshot and asks a
+  vision-capable OpenCode model (DeepSeek V4.1 Flash or Muse Ember 1.1, `--file` image input) about tooltips,
+  menus, inventory/skills/crafting, “what is this / what next / how do I open …”. Works for DOS2 in Bottles
+  and any other game/desktop UI; reads Persian AI-translated or English screens. Optional bounded mouse/keyboard
+  control loop (asks for confirmation before acting by default; default max 4 steps, validated action JSON,
+  fresh screenshot after each action, audit log, Stop cancels; preview mode also gates it). Disable either
+  part in Settings → Game Assist.
 - **Shared conversation memory**: last conversation turns are shared across local qwen and OpenCode models
   (including model switches); questions/chat get conversational replies, imperatives are executed.
 - **Preview / confirm mode**: shows a full English plan before side-effecting actions and waits for
@@ -36,8 +48,8 @@ mouse/keyboard, files, Obsidian, Telegram and Brave, and can speak replies with 
   - MCP server exposing desktop/UI/portal/window/doctor/input tools.
 - **Doctor health report**: one JSON with checks for portal, AT-SPI, microphone, STT, planner, VAD,
   wake word, TTS, virtual input, runtime libraries, config/state and security.
-- **Settings panel** inside the floating box (`⋯` button): modern cards, toggles, selectors, Run Doctor,
-  Clear memory — no need to edit JSON for daily changes.
+- **Settings panel** inside the floating box (`⋯` button): modern cards, toggles, selectors, Game Assist
+  model/effort, Run Doctor, Clear memory — no need to edit JSON for daily changes.
 
 ## Quick Start
 
@@ -47,6 +59,7 @@ sudo apt update
 sudo apt install -y python3-evdev python3-gi python3-gi-cairo \
   libportaudio2 libnotify-bin speech-dispatcher speech-dispatcher-espeak-ng \
   gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gir1.2-atspi-2.0 \
+  at-spi2-core gsettings-desktop-schemas \
   pipewire-audio-client-libraries wtype
 
 # 2) Python environment (uv)
@@ -58,10 +71,12 @@ uv sync
 # 3) local models (examples)
 ollama pull qwen2.5:3b                 # local planner/chat brain
 # OpenCode CLI: install & authenticate, then `opencode models` should list models
+# optional Persian Piper voice (~61 MB) for offline Persian replies:
+./scripts/download_tts_voice.sh fa_IR-amir-medium
 
 # 4) install desktop entry, icon and wake-word service
 ./scripts/install.sh
-./scripts/install_cosmic_f9.sh          # optional F9 global hotkey
+./scripts/install_cosmic_f9.sh          # optional F9 open/record + F8 panel move shortcuts
 
 # 5) pair portal input daemon once (may ask for desktop consent)
 ./scripts/start_portal_daemon.sh        # or use scripts/pair_screencast.py first
@@ -85,6 +100,8 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 | --- | --- |
 | Click **⋯** | Open/close the Settings panel inside the floating box |
 | Mic button / **F9** / wake word | Start listening; during recording stop & send |
+| **F8** | Toggle panel move mode: arrows/WASD move, Shift faster, Enter/Esc done (works while mouse is captured in a game) |
+| **■ Stop** | Visible while recording or a long task (Game Assist) is running; cancels active task + queue + speech |
 | **✕** | Close panel |
 | Brain chip **q** / **OC** | Toggle local qwen ↔ OpenCode planner |
 | Click status / type | Type a command inline, Enter sends, Esc cancels |
@@ -98,7 +115,11 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 - Search/notes/files: «توی بریو در مورد پایتون سرچ کن» / «برو توی تلگرام توی پی وی علی دنبال کلمه فاکتور بگرد» / «یه نوت با تایتل ایده‌ها بساز» / «یه فایل به اسم گزارش بساز»
 - OpenCode: «توی اوپن کد این متن رو تایپ کن: باگ رو درست کن»
 - Models: «مدل دیفالت رو بذار روی میوز» / «افورت دیفالت رو بذار روی high» / «حالت دیفالت رو بذار روی میوز اتوماتیک» / «این تسک رو با دیپ‌سیک روی افورت high انجام بده»
-- Modes: «حالت wake word رو روشن کن» / «حالت preview رو روشن کن» / «صدا رو روشن کن» / «حافظه رو پاک کن» / `doctor`
+- Screen Help / Game Assist: «این تولتیپ چیه؟» / «این مهارت رو توضیح بده» / «از صفحه عکس بگیر و بگو چی می‌بینی» / «چطور برم توی منوی Crafting؟» / `what should I do next?`
+- Game Assist control: «خودت برو توی منوی Skills و بازش کن» / «برو توی اینونتوری» / `click on Crafting` (explicit imperatives; confirmation before acting by default, bounded steps, Stop button)
+- Panel move: «پنل رو ببر بالا راست» / «پنل رو ببر وسط» / `move panel to bottom left` (or F8 + arrows)
+- TTS voice: «صدای فارسی رو انتخاب کن» / «صدای انگلیسی» / «صدای خودکار» / «صدا رو روشن کن»
+- Modes: «حالت wake word رو روشن کن» / «حالت preview رو روشن کن» / «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» / «حافظه رو پاک کن» / `doctor`
 - Preview answers: approve `yes` / `approve` / «بله» / «تایید» / «انجام بده»; deny `no` / `cancel` / «نه» / «لغو»
 
 Full reference: [docs/USAGE.md](docs/USAGE.md).
@@ -113,7 +134,8 @@ wake_daemon.py (openWakeWord) ──┐
 ┌───────────────────────────────┴────────────────────────────────┐
 │ floating_box.py (GTK3 + GtkLayerShell)                        │
 │  orb states · settings panel · VAD audio capture · queue       │
-│  English replies · echo-guarded TTS · preview pending orb      │
+│  replies · echo-guarded TTS (Piper fa/en) · preview orb        │
+│  F8 move mode / voice panel move · Stop cancels active task    │
 └───────────────┬───────────────────────────────────────────────┘
                 │ orchestrator.handle_text()
                 ▼
@@ -121,12 +143,15 @@ wake_daemon.py (openWakeWord) ──┐
 │ voice/orchestrator.py                                         │
 │  rule intents · preview wrapper · memory · model overrides    │
 │  planner fallback (qwen / OpenCode) · chat fallback           │
+│  Screen Help / Game Assist (vision + bounded control loop)    │
 └───────┬───────────────────────┬──────────────────────┬────────┘
         ▼                       ▼                      ▼
  execution/bridges.py    execution/portal_daemon   diagnostics/doctor.py
  cosmic windows, apps,   (RemoteDesktop+ScreenCast)  single JSON health report
- files, Obsidian,        portal.sock → move/click/scroll/type
+ files, Obsidian,        portal.sock → move/click/scroll/type/shot
  OpenCode, search        virtual_input.py uinput mouse/keyboard
+                         execution/screen_capture.py + voice/vision.py
+                         screenshot → OpenCode --file vision models
 ```
 
 - Runtime config: `~/.config/voice-computer-use/assistant.json` (settings, platform/model choices)
@@ -152,11 +177,15 @@ Important settings (editable in Settings panel, voice commands, or JSON; hot-rel
 - `wake_word.enabled`, `model`, `phrase`, `threshold`, `patience_frames`
 - `auto_end.enabled`, `silence_ms`, `initial_silence_ms`, `max_duration_s`
 - `continuous_listen`, `queue_max`
-- `tts.enabled`, `engine`, `voice`
+- `tts.enabled`, `engine` (`auto|piper|spd-say`), `voice` (`auto`, Persian/English Piper voice name or `fa`/`en`)
 - `preview.enabled`, `timeout_s` (default 120s)
 - `conversation.memory_turns` (default 2)
 - `opencode.default_model` (`deepseek|muse|auto`), `default_effort` (`auto|low|medium|high|max`)
 - `mouse_keyboard_voice.enabled`
+- `game.screen_help_enabled`, `game.assist_control_enabled`, `game.control_confirm` (default true),
+  `game.max_steps` (default 4, max 10), `game.action_delay_s` (default 0.6),
+  `game.model` (`auto|deepseek|muse`), `game.effort`
+- `ui.panel_pos` (`{ml, mt}` saved panel position)
 
 Allowed OpenCode models:
 
@@ -171,15 +200,19 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 78 passed
+# 95 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, preview approve/deny/TTL/read-only bypass,
 English replies, conversation memory & cross-backend history, model policy allowlist, doctor JSON schema,
-voice mouse/keyboard dry-run & mocked execution, TTS worker, wake-word model/trigger, panel settings/queue/
-preview/TTS echo guard.
+voice mouse/keyboard dry-run & mocked execution, TTS worker + Persian Piper/fallback selection, wake-word
+model/trigger, panel settings/queue/preview/TTS echo guard, F8 keyboard move mode & persistence,
+vision prompts/JSON action parsing, Screen Help/Game Assist flow + cancellation + preview gating, and
+STT game vocabulary/auto language.
 
 - **Automated CI** runs the test suite on `ubuntu-24.04` under `xvfb-run` (see `.github/workflows/tests.yml`).
+  It installs `at-spi2-core` and `gsettings-desktop-schemas`; the doctor's AT-SPI probe runs in a child
+  process so a missing accessibility bus can never crash diagnostics/tests.
 - **Live desktop checks** (COSMIC portal input, real microphone, wake word, TTS audio, AT-SPI apps, window
   snap, GPU STT) require a real Pop!_OS/COSMIC session and cannot be fully exercised in headless CI.
   See the manual checklist in [docs/TESTING.md](docs/TESTING.md).
@@ -193,13 +226,15 @@ src/voice_computer_use/
   security/policy.py        policy, kill switch, audit
   observation/atspi_worker.py
   execution/                portal input daemon/client, COSMIC windows, snap, virtual/voice input,
-                            semantic actions, bridges, micro agent, protocols
+                            screen_capture (portal screenshot + scaling), semantic actions, bridges,
+                            micro agent, protocols
   diagnostics/doctor.py     health report JSON + CLI
-  voice/                    planner, orchestrator, STT, VAD, queue, wake daemon, TTS, memory,
+  voice/                    planner, orchestrator, vision (OpenCode screenshot analysis/action JSON),
+                            STT, VAD, queue, wake daemon, TTS (Piper English/Persian + fallback), memory,
                             model policy, replies, normalization
-  ui/floating_box.py        GTK3 layer-shell floating panel + settings panel
+  ui/floating_box.py        GTK3 layer-shell floating panel + settings panel + F8 move mode
   server.py                 MCP server tools
-scripts/                    launch/hotkey/install/portal helper scripts
+scripts/                    launch/hotkey/move/install/portal helper scripts, download_tts_voice.sh
 config/                     policy + example runtime configs
 systemd/                    wake-word service template
 packaging/                  desktop entry template

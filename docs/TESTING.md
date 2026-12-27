@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 78 passed
+# 95 passed
 ```
 
 The suite includes:
@@ -18,8 +18,9 @@ The suite includes:
 | Model policy | `tests/test_model_policy.py` (only DeepSeek/Muse Ember, no DeepSeek Pro, effort parsing, defaults persistence, planner mapping) |
 | Orchestrator & security | `tests/test_orchestrator.py`, `tests/test_security.py`, `tests/test_voice_input.py`, `tests/test_wake_word.py`, `tests/test_planner.py` |
 | Doctor | `tests/test_doctor.py` (single JSON, 12 checks, summary math, no sensitive fields) |
-| TTS | `tests/test_tts.py` (engine detection, voice list, enabled/disabled worker callbacks) |
-| Panel UI | `tests/test_panel_ui.py` (176×36 pill, drag math, orb frames, settings panel toggles, queue execution, preview orb, TTS echo guard) |
+| TTS & Persian | `tests/test_tts.py` (engine detection, voice list, Persian Piper voice resolution, auto language selection, fallback, enabled/disabled worker callbacks) |
+| Screen Help / Game Assist | `tests/test_vision_game.py` (vision guide/control prompts, JSON action parsing, screenshot→logical scaling, read-only help flow, bounded control loop, default confirmation + approve/execute, unsafe key rejection, toggles, cancellation after action, preview gating, TTS/game voice settings, STT game vocabulary + auto language) |
+| Panel UI | `tests/test_panel_ui.py` (176×36 pill, drag math, orb frames, settings panel toggles including Game Assist/TTS voice, queue execution, preview orb, TTS echo guard, F8 move mode + persisted `ui.panel_pos`, Stop cancels active task) |
 | AT-SPI/policy | `tests/test_phase1.py` (pruner redaction, policy allow/deny, write roots) |
 
 ### GitHub Actions CI
@@ -27,12 +28,15 @@ The suite includes:
 Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 1. Installs system packages needed for headless tests (`python3-gi`, GTK3, GtkLayerShell, AT-SPI,
-   PortAudio, evdev, xvfb, speech-dispatcher).
+   `at-spi2-core`, `gsettings-desktop-schemas`, PortAudio, evdev, xvfb, speech-dispatcher).
+   Without `gsettings-desktop-schemas`, the AT-SPI bus launcher itself traps with SIGTRAP; the doctor's
+   AT-SPI probe also runs in a guarded subprocess so a broken accessibility bus can never crash the suite.
 2. Creates a system-site-packages venv: `uv venv --system-site-packages`.
-3. `uv sync --frozen` and runs `xvfb-run -a uv run pytest -q`.
+3. `uv sync --frozen` and runs `xvfb-run -a dbus-run-session -- uv run pytest -q`.
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
-conversation memory, portal daemon, or wake word daemon.
+conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 95 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
@@ -50,7 +54,33 @@ These require the real desktop session and hardware and are verified manually af
       cancels; wait 120s for auto-cancel.
 - [ ] Models: switch model/effort defaults via Settings/voice; one-shot override reverts after task;
       confirm DeepSeek Pro not selectable.
-- [ ] TTS: enable; reply is spoken via Piper (if installed) or `spd-say`; microphone does not transcribe TTS.
+- [ ] TTS: enable; English reply spoken via Piper (English voice if installed) or `spd-say`; Persian reply
+      (e.g. Screen Help in Persian) spoken by `fa_IR-amir-medium` Piper; `صدای فارسی`/`صدای انگلیسی` switch;
+      microphone/wake pause during speech; Stop cancels speech.
+- [ ] Screen Help (read-only): with a game (e.g. DOS2 in Bottles) or Persian-translated tooltip visible, ask
+      «این تولتیپ چیه؟» / «چطور برم توی Crafting؟»; verify reply language (Persian for Persian, English for
+      English), English game terms kept, tooltip text read correctly. Test both DeepSeek and Muse Ember.
+- [ ] Game Assist control: default `game.control_confirm=true` shows a confirmation preview for control
+      commands; approve (`بله`/`yes`) executes bounded steps with orb `acting`; deny/timeout cancels.
+      Stop (■) cancels mid-loop. With preview ON it is still gated; with `control_confirm` off verify bounded
+      max steps, Stop works, audit log has `game_control` entries.
+- [ ] Game Assist toggles: «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» and Settings card disable each part.
+- [ ] Panel move: F8 enters move mode (arrows/WASD/Shift/Enter/Esc) even while a game captures the pointer;
+      reopen panel and confirm saved position restored; voice «پنل رو ببر بالا راست» works; drag also persists.
 - [ ] Mouse/keyboard voice: move/click/scroll/type/key-combo and window snap work on COSMIC.
 - [ ] Memory: ask a question, switch brain/backend, follow-up question keeps last 2 turns; clear memory works.
 - [ ] Portal daemon: only restart if doctor reports portal failure; first pairing may need consent approval.
+
+### Live vision & STT validation notes (Dec 2026)
+
+- DeepSeek V4.1 Flash and Muse Ember 1.1 both read the Persian DOS2 screenshots correctly via
+  `opencode run --format json --model ... --file <png>`, transcribed tooltips and explained English terms
+  (inventory, skill, crafting, tooltip, Source/AP). End-to-end `handle_text` Screen Help with DeepSeek
+  returned a Persian description of the live screen in ~17s.
+- STT (faster-whisper Persian turbo int8): a synthesized English game sentence (“open the inventory and check
+  the quest log tooltip for crafting skills and source points”) transcribed verbatim with `language=fa`
+  and `language=auto`. A Persian Piper phrase containing transliterated game terms produced
+  Persian transliterations (`تولیکی`, `اینونطوری`, `کوئست لاد`) — `INITIAL_PROMPT` now biases towards common
+  English game terms; human speech with clear English terms should be checked live.
+- Persian Piper `fa_IR-amir-medium` (~61 MB) synthesized a Persian test sentence in ~2.4s; `spd-say -l fa`
+  fallback is available when no Piper Persian voice is installed.

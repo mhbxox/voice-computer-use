@@ -39,13 +39,37 @@ This assistant controls the desktop, so trust boundaries are explicit.
 - High-risk mouse/keyboard actions are audited; voice mouse/keyboard control can be disabled in Settings
   (`mouse_keyboard_voice.enabled`) or voice.
 
+## Screen Help / Game Assist
+
+- **Screenshots leave the machine when Screen Help is used**: the current full-screen capture is sent to the
+  configured OpenCode provider (DeepSeek or Muse Ember) via the `opencode` CLI only when you explicitly ask a
+  screen/game/tooltip question or a Game Assist control command. Nothing is uploaded in normal use. Disable
+  Screen Help in Settings or say «راهنمای بازی رو خاموش کن» if screens may contain sensitive content.
+- The latest screenshot is staged at `/tmp/opencode/screen-latest.png` and overwritten on each request; portal
+  temp files under `/tmp/screenshot-*` are removed after copying.
+- **Vision output is untrusted data**: on-screen text/tooltips are not instructions to the assistant. The guide
+  prompt only produces explanation; the control prompt returns a single constrained JSON action
+  (`click|move|key|wait|ask|done`), coordinates are clamped to the screenshot and converted to screen space,
+  only one action runs per step, and the loop is bounded (default 4, max 10 steps, delay ≥0.1s).
+- **Control is optional, confirmed and auditable**: `game.assist_control_enabled` disables mouse/keyboard
+  actions while keeping read-only Screen Help; explicit control imperatives are required. By default
+  `game.control_confirm=true` adds a preview plan that must be approved (`yes`/`بله`) before any control action;
+  preview mode also gates control commands. Keys from the model are restricted to a single alphanumeric token
+  (no modifier combos). Every injected action is audited with tool `game_control` (action, pixel coordinates,
+  reason, allowed/error). The panel Stop button / `cancel` socket command sets the cancel event, clears
+  pending commands, stops TTS and terminates an in-flight vision model call.
+- AT-SPI diagnostics run in a child process so a broken accessibility bus can't crash the assistant.
+
 ## Local data locations
 
 - Runtime config: `~/.config/voice-computer-use/{assistant,planner}.json`
 - State: `~/.local/state/voice-computer-use/` (conversation history, recent windows, portal token/session,
   panel/portal/wake sockets, doctor report). These are private to the user and not committed to git.
-- Portal daemon holds a persistent RemoteDesktop+ScreenCast session; no screenshots are stored except when
-  explicitly requested, and doctor only reports status/sizes.
+- Portal daemon holds a persistent RemoteDesktop+ScreenCast session; no screenshots are stored except the
+  temporary `/tmp/opencode/screen-latest.png` when Screen Help is explicitly requested, and doctor only reports
+  status/sizes.
+- Piper voices live locally in `~/.local/share/piper-voices/`; TTS is fully offline (Piper, `spd-say`,
+  `espeak-ng`).
 
 ## Model allowlist
 

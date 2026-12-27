@@ -1,23 +1,32 @@
 # Usage & Voice Command Reference
 
-The panel replies in **English** (default `reply_language=en`); voice input accepts Persian and English.
-Speech recognition is local (faster-whisper Persian fine-tune); TTS is optional and local.
+Panel/command replies are **English** (default `reply_language=en`); voice input accepts Persian and English.
+Screen Help answers in Persian when asked in Persian (keeping English game terms) or English for English
+questions. Speech recognition is local (faster-whisper Persian fine-tune); TTS is optional and local
+(Piper English/Persian voices or `spd-say`/`espeak-ng` fallback).
 
 ## Panel & defaults
 
 - Compact pill `176×36`, orb state indicator, brain chip (`q` = local qwen, `OC` = OpenCode), settings button `⋯`,
   close `✕`.
 - **F9** cycle: panel closed → open; panel open idle → start listening; recording → stop & send.
+- **F8** panel move mode: arrows or WASD move the panel (Shift = 80px step, otherwise 20px), Enter/Esc
+  finishes and saves the position in `ui.panel_pos`. Works while the mouse is captured inside a game.
+- **Stop (■)** button appears while recording or a long task (e.g. Game Assist control) is running; it
+  cancels the active task, clears the queued commands and stops TTS.
 - **⋯ Settings panel**: Voice & Modes card (Wake word + model, Auto-end VAD, Continuous listening,
-  Preview mode, TTS voice, Voice mouse/keyboard), OpenCode card (default model/effort), Run Doctor,
+  Preview mode, TTS voice, Voice mouse/keyboard), OpenCode card (default model/effort), Game Assist card
+  (Screen help, Game mouse/keyboard, Confirm control steps, Vision model, Vision effort), Run Doctor,
   Clear memory. Changes are saved automatically.
 - **Wake word** default `hey jarvis`; if panel is closed it launches panel with `--start-listening`; if open
   it starts listening. Pauses while recording/TTS speaks. Toggle via settings or voice.
 - **Auto-end (VAD)**: trailing silence ~800ms stops recording; initial silence 6s aborts; max duration 20s.
 - **Continuous listening**: after a command is queued, mic re-arms while the previous action runs; next
   commands queue FIFO (max 10) and execute sequentially. Toggle independently.
-- **TTS**: off by default; speaks English replies using Piper if configured else `spd-say`/`espeak-ng`;
-  echo-guarded (pauses mic/wake while speaking).
+- **TTS**: off by default; speaks replies with Piper when a matching voice is installed
+  (`fa_IR-amir-medium` for Persian, `en_US-lessac-medium` for English) else `spd-say`/`espeak-ng`.
+  `tts.voice=auto` picks Persian for Persian text and English for English text; `fa` / `en` force a language;
+  a specific Piper voice name overrides. Echo-guarded (pauses mic/wake while speaking).
 - **Preview mode**: off by default; before any side-effecting command shows a full English preview and waits
   for approval; auto-cancels after 120s.
 
@@ -56,6 +65,49 @@ Preview mode applies to these side-effecting actions.
 | `ctrl+c بزن`, `shift+a` | Key combo |
 
 Typing uses Unicode keysyms (layout-independent). Shortcut modifiers use an evdev/uinput virtual keyboard.
+
+### Screen Help / Game Assist (vision)
+
+Generic screenshot assistant for any game/desktop (tested with Divinity: Original Sin 2 in Bottles and
+Persian AI-translated UI, but not hardcoded to a specific game). It takes the current screen via the portal
+daemon and asks a vision-capable OpenCode model (DeepSeek V4.1 Flash or Muse Ember 1.1, image passed with
+`--file`) — no local vision model needed. Results keep English game/UI terms and answer in Persian for
+Persian questions.
+
+| Command examples | Mode |
+| --- | --- |
+| «این تولتیپ چیه؟» / «این آیتم/مهارت/اسلحه رو توضیح بده» / `explain this tooltip` | Read-only guide |
+| «چطور برم توی منوی Crafting؟» / `how do I open inventory?` / «از صفحه عکس بگیر و بگو چی می‌بینی» | Read-only guide |
+| «چه کار کنم بعدش؟» / `what should I do next?` | Read-only guide |
+| «خودت برو توی منوی Skills و بازش کن» / `click on Crafting` / «برو توی اینونتوری» | Control loop (opt-in by explicit imperative) |
+
+- **Guide mode** sends one screenshot + your question + last conversation turns; no input is injected.
+- **Control mode**: fresh screenshot → one JSON action (`click`/`move`/`key`/`wait`/`ask`/`done`) →
+  validated execution via portal/uinput → verify with a fresh screenshot, bounded by `game.max_steps`
+  (default 4, max 10) and `game.action_delay_s` (default 0.6s). Coordinates are screenshot pixels converted
+  to COSMIC logical coordinates (1920×1080 → 1536×864 at 125% scale). Actions are audited (`game_control`).
+  Keyboard actions are limited to a single safe key/combo-free token (no `alt+f4`-style combos from the model).
+- **Confirmation**: `game.control_confirm` defaults to **true** — control imperatives first show a preview
+  plan (“Take a screenshot … control mouse/keyboard step-by-step to: …”) and wait for approval (`yes`/`بله`;
+  deny `no`/`لغو`, 120s TTL). Disable in Settings → Game Assist or say «تایید کنترل بازی رو خاموش کن» /
+  `game control confirm off` for direct execution. Preview mode also gates control requests.
+- **Stop / safety**: ■ Stop cancels the active loop (between steps or during an in-flight model call);
+  `game.screen_help_enabled` and `game.assist_control_enabled` can be toggled in Settings or by voice
+  («راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن»). Screenshot is staged at
+  `/tmp/opencode/screen-latest.png` and sent to the configured OpenCode provider — disable Screen Help if you
+  don't want screenshots to leave the machine.
+- **Tuning**: `game.model` (`auto|deepseek|muse`) and `game.effort` (`auto|low|medium|high|max`) in Settings.
+
+### Panel movement (pointer captured in games)
+
+| Command | Effect |
+| --- | --- |
+| **F8** | Toggle keyboard move mode (arrows/WASD; Shift faster; Enter/Esc done) |
+| «پنل رو ببر بالا راست» / `move panel to top left` | Move to corner/edge |
+| «پنل رو ببر وسط» / `panel center` | Move to center-top default |
+| `bottom left`, `top right`, `left`, `right`, `top`, `bottom`, `center` | Presets |
+
+Position is saved to `ui.panel_pos` and restored on next launch; mouse dragging also saves it.
 
 ### Search, files, notes, OpenCode
 
@@ -98,14 +150,19 @@ Only two models: **DeepSeek V4.1 Flash** (`deepseek`) and **Muse Ember 1.1** (`m
 | «گوش دادن پیوسته رو روشن/خاموش کن» | Toggle continuous listening queue |
 | «حالت preview رو روشن/خاموش کن» | Toggle confirm-before-action |
 | «صدا رو روشن/خاموش کن» | Toggle TTS |
+| «صدای فارسی رو انتخاب کن» / «صدای انگلیسی» / «صدای خودکار» | Select TTS voice/language (`fa`, `en`, `auto`) |
+| «راهنمای بازی رو روشن/خاموش کن» / `screen help on/off` | Toggle Screen Help (vision) |
+| «کنترل بازی رو روشن/خاموش کن» / `game control off` | Toggle Game Assist mouse/keyboard control |
+| «تایید کنترل بازی رو خاموش کن» / `game control confirm off` | Skip the extra confirmation for control requests (default on) |
 | `doctor` / «دکتر» | Run health checks and save JSON report |
-| «لغو کن» / `cancel` | Cancel pending preview, clear queue, stop TTS (not the active atomic action) |
+| «لغو کن» / `cancel` | Cancel pending preview, clear queue, stop TTS |
 | «صف رو پاک کن» / `clear queue` | Clear queued commands |
 
 ### Preview flow
 
-1. Enable via settings or «حالت preview رو روشن کن».
-2. Say a command with side effects, e.g. «تلگرام رو باز کن».
+1. Enable via settings or «حالت preview رو روشن کن» (Game Assist control asks for confirmation even when
+   preview mode is off, unless `game.control_confirm` is disabled).
+2. Say a command with side effects, e.g. «تلگرام رو باز کن» or a Game Assist control command.
 3. Panel shows a full English preview (`Preview: Open or focus the application Telegram ...`) and waits
    with the amber `waits` orb.
 4. Approve: `yes`, `approve`, `confirm`, `go`, `do it`, `ok`, «بله», «تایید», «انجام بده», «باشه».
@@ -117,7 +174,9 @@ Only two models: **DeepSeek V4.1 Flash** (`deepseek`) and **Muse Ember 1.1** (`m
 
 - Click status pill → inline entry; type text; **Enter** sends; **Esc** clears/closes entry.
 - **F9** toggles recording / stops and sends.
+- **F8** toggles panel move mode (global shortcut installed by `scripts/install_cosmic_f9.sh`).
 - Settings panel: `Done` closes; dropdowns open dark menus; sliders/switches update immediately.
+- While a long task runs, use the **■** Stop button to cancel it; Game Assist returns `Stopped.`.
 
 ## Troubleshooting
 
