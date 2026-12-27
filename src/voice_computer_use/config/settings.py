@@ -40,7 +40,7 @@ DEFAULT_SETTINGS: dict = {
     "tts": {
         "enabled": False,
         "engine": "auto",
-        "voice": "en",
+        "voice": "auto",
         "rate": 0.0,
         "volume": 0.0,
     },
@@ -50,6 +50,15 @@ DEFAULT_SETTINGS: dict = {
     },
     "mouse_keyboard_voice": {
         "enabled": True,
+    },
+    "game": {
+        "screen_help_enabled": True,
+        "assist_control_enabled": True,
+        "control_confirm": True,
+        "max_steps": 4,
+        "action_delay_s": 0.6,
+        "model": "auto",
+        "effort": "auto",
     },
     "conversation": {
         "enabled": True,

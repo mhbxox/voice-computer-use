@@ -23,7 +23,7 @@
   "tts": {
     "enabled": false,
     "engine": "auto",
-    "voice": "en",
+    "voice": "auto",
     "rate": 0.0,
     "volume": 0.0
   },
@@ -33,6 +33,15 @@
   },
   "mouse_keyboard_voice": {
     "enabled": true
+  },
+  "game": {
+    "screen_help_enabled": true,
+    "assist_control_enabled": true,
+    "control_confirm": true,
+    "max_steps": 4,
+    "action_delay_s": 0.6,
+    "model": "auto",
+    "effort": "auto"
   },
   "conversation": {
     "enabled": true,
