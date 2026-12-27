@@ -62,6 +62,11 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
 - **Stop / interrupt**: press **■ Stop** on the panel (cancels active agent and kills an in-flight vision call)
   or type a new instruction while busy; the new instruction interrupts the current agent. Kill switch
   (`scripts/kill-switch.sh`) is checked every step and returns `KILL_SWITCH_ACTIVE`.
+- **Force kill / close process**: use the red **!** button while busy or **Settings → Force Kill** to SIGKILL
+  the entire assistant process tree immediately; or say «خودت رو ببند»/«پروسه‌ت رو ببند»/«فورس کیل کن». These
+  self-control phrases are handled directly (never by GUI clicking/alt+tab). «پنل رو ببند» / `close panel` just
+  closes the window gracefully. If the panel was force-killed, launch it again normally; the stale session file
+  is cleaned automatically.
 - **Persistent session / stale session**: the panel opens one OpenCode session on startup (state file
   `~/.local/state/voice-computer-use/agent_session.json`, shown as `agent_session` in panel `state`) and
   deletes it on panel close—unless a task is still running, in which case the active task is allowed to finish

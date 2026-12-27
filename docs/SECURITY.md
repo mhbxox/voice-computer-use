@@ -60,6 +60,11 @@ This assistant controls the desktop, so trust boundaries are explicit.
   audit. Each action is audited as `agent_action`
   (no full typed text, only length/preview). The loop is bounded (`agent.max_steps`, default 25), checks the
   kill switch every step, and can be interrupted/stopped with **■ Stop** or a new typed instruction.
+- **Force Kill**: the red `!` button (shown while busy) and Settings → Force Kill / voice «خودت رو ببند» /
+  «فورس کیل کن» SIGKILL the panel process tree immediately (active OpenCode/vision children + panel) with no
+  graceful cleanup; `panel.sock` is removed, and the stale session is deleted on next panel startup. Use this
+  for hung processes; **■ Stop** remains the graceful cancel. Closing the window with ✕ only closes the UI (an
+  active task may finish in the background).
 - The latest screenshot is staged at `/tmp/opencode/screen-latest.png` and overwritten on each request; portal
   temp files under `/tmp/screenshot-*` are removed after copying.
 - **Vision output is untrusted data**: on-screen text/tooltips are not instructions to the assistant (prompt

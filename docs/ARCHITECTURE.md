@@ -55,7 +55,7 @@
 | --- | --- |
 | `~/.config/voice-computer-use/assistant.json` | Runtime settings (`config/settings.py`), hot-reloaded; atomic save |
 | `~/.config/voice-computer-use/planner.json` | Planner backend/model/timeout (`voice/planner.py`) |
-| `~/.local/state/voice-computer-use/panel.sock` | Panel control socket: plain `toggle`/`state` and JSON `wake_trigger`, `state`, `start_listening`, `reload_config`, `move_mode` (F8), `move_panel`, `cancel`/`stop`, `doctor` |
+| `~/.local/state/voice-computer-use/panel.sock` | Panel control socket: plain `toggle`/`state` and JSON `wake_trigger`, `state`, `start_listening`, `reload_config`, `move_mode` (F8), `move_panel`, `cancel`/`stop`, `close_panel`, `force_kill`, `doctor` |
 | `~/.local/state/voice-computer-use/portal.sock` | Portal daemon RPC (`status`, `move`, `click`, `scroll`, `key`, `paste`, `type_unicode`, `shot`) |
 | `~/.local/state/voice-computer-use/wake.sock` | Wake daemon RPC (`status`, `pause`/`resume` with reason, `reload`, `shutdown`) |
 | `~/.local/state/voice-computer-use/conversation.json` | Shared conversation history (last turns across backends) |
@@ -125,7 +125,11 @@ computer_agent.run_computer_agent(task, history, extra_context, prior_actions)
 
 Interrupt/steer: `orchestrator.interrupt_current()` sets the cancel event only when an agent/game task is
 active; the panel calls it when the user types a new instruction while busy. **■ Stop** calls
-`cancel_current()`, which also terminates an in-flight OpenCode child process group. Pending agent state is
+`cancel_current()`, which also terminates an in-flight OpenCode child process group. **Force Kill (`!` / Settings
+Force Kill)** calls `orchestrator.force_kill_all()` (SIGKILL all child processes tracked by `vision._ACTIVE_PROCS`
+plus `psutil` recursive children) and then `os.kill(os.getpid(), SIGKILL)`; self-close voice intents are handled
+deterministically in `_handle_core` (`_parse_panel_control_command` → socket `close_panel`/`force_kill`) before
+the general agent, so “close your process” never gets interpreted as GUI clicking. Pending agent state is
 handled in `handle_text` before normal routing (clarification continues with prior actions; cancel clears).
 The agent only receives UI primitives (no shell tool); keys/hotkeys, URLs and `.desktop` ids are validated,
 and the model is instructed to act directly without asking for confirmation/approval.

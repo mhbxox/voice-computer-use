@@ -16,8 +16,14 @@ to the Skydive-style computer-use agent, which sees the screen and operates the 
 - **F8** panel move mode: arrows or WASD move the panel (Shift = 80px step, otherwise 20px), Enter/Esc
   finishes and saves the position in `ui.panel_pos`. Works while the mouse is captured inside a game.
 - **Stop (■)** button appears while recording or a long task (computer-use agent / Game Assist)
-  is running; it cancels the active task (including an in-flight vision request), clears the queued commands
-  and stops TTS. Typing and sending a new instruction while the agent runs interrupts the current task.
+  is running; it gracefully cancels the active task (including an in-flight vision request), clears the queued
+  commands and stops TTS. Typing and sending a new instruction while the agent runs interrupts the current task.
+- **Force Kill (!)** red button appears while a task is running (and a **Force Kill** button is always in the
+  Settings footer): it immediately **SIGKILLs the whole assistant process tree** (panel worker + active
+  OpenCode/vision children) with no graceful cleanup; the next launch cleans the stale session. Voice:
+  «خودت رو ببند» / «پروسه‌ت رو ببند» / «کل پروسه رو فورس کیل کن» / `close yourself` / `force kill`.
+  Saying «پنل رو ببند»/`close panel` only closes the panel window (an active task may continue in the
+  background as described above).
 - **⋯ Settings panel**: Voice & Modes card (Wake word + model, Auto-end VAD, Continuous listening,
   TTS voice, Voice mouse/keyboard), OpenCode card (default model/effort), Game Assist card (Screen help,
   Game mouse/keyboard, Vision model, Vision effort), Run Doctor, Clear memory. Changes are saved
@@ -190,6 +196,8 @@ Only two models: **DeepSeek V4.1 Flash** (`deepseek`) and **Muse Ember 1.1** (`m
 | «عامل کامپیوتر رو روشن/خاموش کن» / `computer agent off` | Toggle the free-form computer-use agent |
 | `doctor` / «دکتر» | Run health checks and save JSON report |
 | «لغو کن» / `cancel` | Clear queue, stop TTS/active task |
+| «پنل رو ببند» / `close panel` | Gracefully close panel window |
+| «خودت رو ببند» / «پروسه‌ت رو ببند» / «فورس کیل کن» / `force kill` | SIGKILL whole assistant process tree immediately |
 | «صف رو پاک کن» / `clear queue` | Clear queued commands |
 
 ## Keyboard controls inside panel

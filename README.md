@@ -112,7 +112,8 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 | Click **⋯** | Open/close the Settings panel inside the floating box |
 | Mic button / **F9** / wake word | Start listening; during recording stop & send |
 | **F8** | Toggle panel move mode: arrows/WASD move, Shift faster, Enter/Esc done (works while mouse is captured in a game) |
-| **■ Stop** | Visible while recording or a long task (agent / Game Assist) is running; cancels active task + queue + speech |
+| **■ Stop** | Visible while recording or a long task (agent / Game Assist) is running; gracefully cancels active task + queue + speech |
+| **! (red, Force Kill)** | Visible while a task is running (and in Settings footer); immediately **SIGKILLs the whole assistant process tree** (panel + active agent/OpenCode child) with no cleanup — relaunch after |
 | Type a new command while the agent runs | Interrupts the current agent task and runs the new instruction next |
 | **✕** | Close panel |
 | Brain chip **q** / **OC** | Toggle local qwen ↔ OpenCode planner |
@@ -133,6 +134,7 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 - Panel move: «پنل رو ببر بالا راست» / «پنل رو ببر وسط» / `move panel to bottom left` (or F8 + arrows)
 - TTS voice: «صدای فارسی رو انتخاب کن» / «صدای انگلیسی» / «صدای خودکار» / «صدا رو روشن کن»
 - Modes: «حالت wake word رو روشن کن» / «عامل کامپیوتر رو خاموش کن» / «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» / «حافظه رو پاک کن» / `doctor`
+- Close/kill panel: «پنل رو ببند» (close window; active task may finish in background) / «خودت رو ببند» / «پروسه‌ت رو ببند» / «فورس کیل کن» / `close panel` / `force kill` (SIGKILL whole assistant process tree)
 
 Full reference: [docs/USAGE.md](docs/USAGE.md).
 
@@ -214,7 +216,7 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 116 passed
+# 121 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, English replies, conversation memory &

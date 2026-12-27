@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 116 passed
+# 121 passed
 ```
 
 The suite includes:
@@ -20,7 +20,7 @@ The suite includes:
 | TTS & Persian | `tests/test_tts.py` (engine detection, voice list, Persian Piper voice resolution, auto language selection, fallback, enabled/disabled worker callbacks) |
 | Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, panel-lifetime persistent session lifecycle + stale cleanup + reuse across tasks + close/delete, short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, clarification continuation/cancel, direct execution with legacy preview config ignored, stop cancel, agent toggle/unsafe action validation) |
 | Screen Help / Game Assist | `tests/test_vision_game.py` (vision guide/control prompts, JSON action parsing, screenshot→logical scaling, read-only help flow, bounded control loop running directly with no confirmation, unsafe key rejection, toggles, cancellation after action, compound-task routing to agent, TTS/game voice settings, STT game vocabulary + auto language) |
-| Panel UI | `tests/test_panel_ui.py` (176×36 pill, drag math, orb frames, settings panel toggles including Game Assist/TTS voice, queue execution, TTS echo guard, F8 move mode + persisted `ui.panel_pos`, Stop cancels active task) |
+| Panel UI | `tests/test_panel_ui.py` (176×36 pill, drag math, orb frames, settings panel toggles including Game Assist/TTS voice, queue execution, TTS echo guard, F8 move mode + persisted `ui.panel_pos`, Stop cancels active task, Force Kill SIGKILL handler and visibility) |
 | AT-SPI/policy | `tests/test_phase1.py` (pruner redaction, policy allow/deny, write roots) |
 
 ### GitHub Actions CI
@@ -36,7 +36,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 116 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 121 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
@@ -78,6 +78,10 @@ These require the real desktop session and hardware and are verified manually af
 - [ ] Game Assist control: runs directly with no confirmation preview; bounded steps execute with orb
       `acting`; Stop (■) cancels mid-loop; audit log has `game_control` entries.
 - [ ] Game Assist toggles: «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» and Settings card disable each part.
+- [ ] Force Kill: while an agent task runs, red **!** appears next to ■; clicking it (and Settings → Force Kill)
+      immediately terminates panel and OpenCode child; no panel/wake/portal leftover from panel; relaunch opens
+      fresh panel and stale session is cleaned. Voice «خودت رو ببند»/«پروسه‌ت رو ببند» does the same without
+      agent GUI clicking; «پنل رو ببند» closes the window gracefully.
 - [ ] Panel move: F8 enters move mode (arrows/WASD/Shift/Enter/Esc) even while a game captures the pointer;
       reopen panel and confirm saved position restored; voice «پنل رو ببر بالا راست» works; drag also persists.
 - [ ] Mouse/keyboard voice: move/click/scroll/type/key-combo and window snap work on COSMIC.
