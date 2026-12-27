@@ -94,7 +94,7 @@ selected model on demand.
 
 The general agent uses the same OpenCode CLI + vision models (`opencode run --format json --model ...#effort
 --file <screenshot>`) and portal daemon screenshot/input as Screen Help; no extra dependency. Configure in
-`assistant.json` under `agent` (`enabled`, `max_steps` default 25, `action_delay_s` 0.35, `model` auto,
+`assistant.json` under `agent` (`enabled`, `max_steps` default 25, `action_delay_s` 0.25, `model` auto,
 `effort` low). It is enabled by default; say «عامل کامپیوتر رو خاموش کن» or set `agent.enabled=false` to
 return to shortcut/planner-only behavior. Screenshots are sent to the configured OpenCode provider when the
 agent runs (see SECURITY.md).

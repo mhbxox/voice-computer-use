@@ -31,9 +31,11 @@ Replies can be spoken with offline English/Persian TTS.
   fallback; toggleable in Settings/voice with voice selection and echo guard.
 - **Skydive-style computer-use agent (free-form)**: say or type anything in Persian/English — not just a
   fixed phrase list. If no simple fast shortcut applies, the agent takes a screenshot + active-window info,
-  asks a vision model (DeepSeek V4.1 Flash or Muse Ember 1.1 via OpenCode `--file`) for one JSON action
-  (`click`, `move`, `drag`, `type`, `key`, `hotkey`, `scroll`, `wait`, `open_url`, `launch_app`, `ask`,
-  `done`), executes it through portal/uinput, takes a fresh screenshot and repeats until done. It carries
+  asks a vision model (DeepSeek V4.1 Flash or Muse Ember 1.1 via OpenCode `--file`) for one JSON action or
+  a **short batch** of up to 6 predictable actions (`click`, `move`, `drag`, `type`, `key`, `hotkey`,
+  `scroll`, `wait`, `open_url`, `launch_app`, `ask`, `done`), executes them through portal/uinput, takes a
+  fresh screenshot and repeats until done. It keeps one persistent OpenCode session per task and sends only
+  short follow-ups, so typical tasks take 1–2 vision calls instead of one call per click. It carries
   action + conversation history, replies in your language, asks clarification/confirmation for ambiguous or
   sensitive steps, can be steered by a new typed instruction or cancelled with **■ Stop**, and is bounded
   (`agent.max_steps`, default 25). Inspired by OpenAI Skydive's watch-act-replan loop, adapted to local
@@ -192,9 +194,9 @@ Important settings (editable in Settings panel, voice commands, or JSON; hot-rel
 - `conversation.memory_turns` (default 2)
 - `opencode.default_model` (`deepseek|muse|auto`), `default_effort` (`auto|low|medium|high|max`)
 - `mouse_keyboard_voice.enabled`
-- `agent.enabled` (default true), `agent.max_steps` (default 25, max 60), `agent.action_delay_s` (0.35),
-  `agent.ask_timeout_s` (120), `agent.model_timeout_s` (120), `agent.model` (`auto|deepseek|muse`),
-  `agent.effort` (`auto|low|medium|high|max`, default `low` for fast steps)
+- `agent.enabled` (default true), `agent.max_steps` (default 25, max 60), `agent.action_delay_s` (0.25),
+  `agent.max_batch_actions` (6), `agent.ask_timeout_s` (120), `agent.model_timeout_s` (120),
+  `agent.model` (`auto|deepseek|muse`), `agent.effort` (`auto|low|medium|high|max`, default `low` for fast steps)
 - `game.screen_help_enabled`, `game.assist_control_enabled`, `game.control_confirm` (default true),
   `game.max_steps` (default 4, max 10), `game.action_delay_s` (default 0.6),
   `game.model` (`auto|deepseek|muse`), `game.effort`
@@ -213,7 +215,7 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 107 passed
+# 110 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, preview approve/deny/TTL/read-only bypass,

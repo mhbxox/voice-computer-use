@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 107 passed
+# 110 passed
 ```
 
 The suite includes:
@@ -19,7 +19,7 @@ The suite includes:
 | Orchestrator & security | `tests/test_orchestrator.py`, `tests/test_security.py`, `tests/test_voice_input.py`, `tests/test_wake_word.py`, `tests/test_planner.py` |
 | Doctor | `tests/test_doctor.py` (single JSON, 12 checks, summary math, no sensitive fields) |
 | TTS & Persian | `tests/test_tts.py` (engine detection, voice list, Persian Piper voice resolution, auto language selection, fallback, enabled/disabled worker callbacks) |
-| Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, ask→approve/deny continuation, stop cancel, preview gating, agent toggle/unsafe action validation) |
+| Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, persistent session reuse + short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, ask→approve/deny continuation, stop cancel, preview gating, agent toggle/unsafe action validation) |
 | Screen Help / Game Assist | `tests/test_vision_game.py` (vision guide/control prompts, JSON action parsing, screenshot→logical scaling, read-only help flow, bounded control loop, default confirmation + approve/execute, unsafe key rejection, toggles, cancellation after action, preview gating, TTS/game voice settings, STT game vocabulary + auto language) |
 | Panel UI | `tests/test_panel_ui.py` (176×36 pill, drag math, orb frames, settings panel toggles including Game Assist/TTS voice, queue execution, preview orb, TTS echo guard, F8 move mode + persisted `ui.panel_pos`, Stop cancels active task) |
 | AT-SPI/policy | `tests/test_phase1.py` (pruner redaction, policy allow/deny, write roots) |
@@ -37,7 +37,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 107 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 110 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 
@@ -84,8 +84,12 @@ These require the real desktop session and hardware and are verified manually af
   (inventory, skill, crafting, tooltip, Source/AP). End-to-end `handle_text` Screen Help with DeepSeek
   returned a Persian description of the live screen in ~17s.
 - Live free-form agent check (DeepSeek V4.1 Flash low): a natural request to move the mouse right ran
-  `computer_agent` (screenshot → move action → fresh screenshot → move → `done`) in ~19s, two actions, audit
-  `agent_action` entries; a read-only natural question returned `done` directly in ~4.5s. OpenAI Skydive /
+  `computer_agent` (screenshot → move action → fresh screenshot → move → `done`) in ~19s before batching;
+  after adding persistent sessions + action batches the same check took ~12s and returned 2 moves + done
+  from a single batched response path. OpenCode provider latency (not CLI startup) dominates each vision
+  call (~3–12s at effort low); the Telegram "send a dot" flow previously recorded by the user took ~44s for
+  4 actions (5 separate calls × 9–13s), whereas a batched flow returns click→click→type→enter (+ done) in
+  1–2 calls. Audit `agent_action` entries record every executed step either way. OpenAI Skydive /
   open-source alternatives (open-skydive, openSkydive, OpenDive) were reviewed for architecture: continuous
   screen feedback, free-form speech/text requests, step-by-step click/type/scroll/hotkeys, annotations/status,
   interrupt/escape stop, confirmation before sensitive actions, configurable speed — implemented here with

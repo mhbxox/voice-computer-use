@@ -151,14 +151,17 @@ def _stop_process(proc: subprocess.Popen) -> None:
 
 
 def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
-                  timeout: float = 120.0, cancel_event=None) -> dict:
+                  timeout: float = 120.0, cancel_event=None,
+                  session_id: str | None = None) -> dict:
     exe = shutil.which("opencode")
     if not exe:
         return {"ok": False, "error_code": "OPENCODE_NOT_FOUND"}
     resolved = model_policy.resolve_task_model(model, effort, prompt)
     cmd = [exe, "run", "--format", "json", "--model",
-           f"{resolved['model_id']}#{resolved['effort']}",
-           "--file", str(image_path), prompt]
+           f"{resolved['model_id']}#{resolved['effort']}"]
+    if session_id:
+        cmd += ["--session", str(session_id)]
+    cmd += ["--file", str(image_path), prompt]
     out = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     err = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     try:
@@ -209,11 +212,13 @@ def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
 def analyze_screen(question: str, image_path: str | Path, *, mode: str = "guide",
                    history=None, model=None, effort=None,
                    image_size: tuple[int, int] = (0, 0), context: str = "",
-                   timeout: float = 120.0, cancel_event=None) -> dict:
+                   timeout: float = 120.0, cancel_event=None,
+                   session_id: str | None = None) -> dict:
     """Ask a vision-capable OpenCode model about the screenshot."""
     if mode == "control":
         prompt = _control_prompt(question, history, image_size, context)
     else:
         prompt = _guide_prompt(question, history, image_size)
     return _run_opencode(prompt, image_path, model=model, effort=effort,
-                         timeout=timeout, cancel_event=cancel_event)
+                         timeout=timeout, cancel_event=cancel_event,
+                         session_id=session_id)

@@ -54,7 +54,8 @@ DEFAULT_SETTINGS: dict = {
     "agent": {
         "enabled": True,
         "max_steps": 25,
-        "action_delay_s": 0.35,
+        "action_delay_s": 0.25,
+        "max_batch_actions": 6,
         "ask_timeout_s": 120,
         "model_timeout_s": 120,
         "model": "auto",

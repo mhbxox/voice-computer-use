@@ -48,8 +48,11 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   Built-in shortcut rules are only fast paths now; any unmatched non-chat request goes to the agent.
 - **`AGENT_DISABLED` / `AGENT_MODEL` errors (`OPENCODE_NOT_FOUND`, `VISION_CLI_ERROR`, `VISION_TIMEOUT`)**: agent
   uses the same OpenCode CLI/vision models as Screen Help; verify `opencode models | grep -E 'deepseek|muse'`
-  and auth. First call can take several seconds (`agent.model_timeout_s` default 120s); each action is one vision
-  call, so tag `agent.effort=low` (default) helps speed, `high/medium` may be more accurate on complex tasks.
+  and auth. First call can take several seconds (`agent.model_timeout_s` default 120s). Speed tips: keep
+  `agent.effort=low` (default), keep batching enabled (`agent.max_batch_actions` default 6) and `agent.model`
+  on the faster model; batching + persistent sessions cut typical tasks from ~50s to 1–2 vision calls. Inspect
+  why a run was slow via timestamps of `agent_action` lines in `logs/audit-*.jsonl` (model time = gap between
+  actions/log start; action delay is only `agent.action_delay_s` 0.25s).
 - **Agent asks a question and waits**: it needs clarification or confirmation (e.g. sending a message/delete).
   Reply «بله»/`yes` or give the detail; the same task continues with previous actions. «نه/لغو» cancels; pending
   ask expires after `agent.ask_timeout_s` (120s).

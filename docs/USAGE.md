@@ -63,10 +63,9 @@ your request (any language) ──► not a simple shortcut? ──► computer_
 - **Language**: `done`/`ask` replies are in Persian for Persian requests and English for English requests.
   Action JSON is always English.
 - **Limits & config**: `agent.enabled` (voice: «عامل کامپیوتر رو خاموش/روشن کن», `computer agent off`),
-  `agent.max_steps` (25), `agent.action_delay_s` (0.35), `agent.model` (`auto|deepseek|muse`),
+  `agent.max_steps` (25), `agent.action_delay_s` (0.25), `agent.model` (`auto|deepseek|muse`),
   `agent.effort` (`auto|low|medium|high|max`, default `low`). At the step limit, say «ادامه بده» / `continue`
-  to resume with the previous action history. Each step is one OpenCode vision call, so speed depends on the
-  model/provider; DeepSeek low took ~2–19s for simple tasks.
+  to resume with the previous action history. Each round-trip is one OpenCode vision call; the agent reuses a persistent OpenCode session per task and returns short action batches (up to 6 steps, e.g. click chat → click input → type → enter, optionally + done) so a typical task needs only 1–2 vision calls (~5–15s total instead of ~50s for 5 separate calls).
 - **Model overrides**: temporary overrides like «با میوز امبر این کار رو انجام بده» apply to the agent too.
 
 ## Voice/Text commands (fast shortcuts)

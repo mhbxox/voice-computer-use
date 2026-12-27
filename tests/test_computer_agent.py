@@ -69,9 +69,11 @@ def test_agent_multistep_actions_and_coordinates(monkeypatch):
         '{"action":"done","reply":"انجام شد"}',
     ])
     prompts = []
+    sessions = []
 
     def fake_opencode(prompt, image_path, **kw):
         prompts.append(prompt)
+        sessions.append(kw.get("session_id"))
         return {"ok": True, "text": next(responses), "model": "DeepSeek V4.1 Flash (low)"}
 
     monkeypatch.setattr(vision, "_run_opencode", fake_opencode)
@@ -88,6 +90,8 @@ def test_agent_multistep_actions_and_coordinates(monkeypatch):
     assert all("tوی گروه" not in p for p in [])  # prompt carries task
     assert "توی گروه یه نقطه بذار" in prompts[0] and "Persian" in prompts[0]
     assert "Actions already executed" in prompts[-1]
+    assert sessions[0] and sessions[0].startswith("ses_vcu_")
+    assert len(set(sessions)) == 1  # persistent OpenCode session inside one task
 
 
 def test_freeform_phrase_goes_to_agent_not_unknown(monkeypatch):
@@ -242,3 +246,83 @@ def test_agent_can_be_disabled_by_env(monkeypatch):
     monkeypatch.setenv("VOICE_PLANNER", "0")
     r = o.handle_text("یه نقطه بذار توی گروه", execute=True)
     assert r["intent"] == "unknown" and "I didn't catch" in r["reply"]
+
+
+def _setup_agent_mocks(monkeypatch, responses, click_ok=True):
+    S.update_settings({"agent": {"action_delay_s": 0.05, "max_steps": 20}})
+    monkeypatch.setattr("voice_computer_use.execution.voice_input._logical_screen_size",
+                        lambda: (1536, 864))
+    shots = []
+
+    def fake_shot(dest=None, timeout=30.0):
+        shots.append(dest or "/tmp/opencode/fake-screen.png")
+        return {"ok": True, "path": shots[-1], "width": 1920, "height": 1080}
+
+    monkeypatch.setattr(screen_capture, "capture_screenshot", fake_shot)
+    monkeypatch.setattr(bridges, "active_window", lambda: None)
+    calls = {"click": [], "type": [], "keys": []}
+    monkeypatch.setattr(voice_input, "click",
+                        lambda *a, **k: (calls["click"].append(a),
+                                         {"ok": click_ok, **({} if click_ok else {"error_code": "FAIL"})})[1])
+    monkeypatch.setattr(voice_input, "type_text",
+                        lambda t: (calls["type"].append(t), {"ok": True})[1])
+    monkeypatch.setattr(voice_input, "press_keys",
+                        lambda k: (calls["keys"].append(k), {"ok": True})[1])
+    model_calls = []
+
+    def fake_opencode(prompt, image_path, **kw):
+        model_calls.append({"prompt": prompt, "kw": kw})
+        return {"ok": True, "text": next(responses), "model": "DeepSeek V4.1 Flash (low)"}
+
+    monkeypatch.setattr(vision, "_run_opencode", fake_opencode)
+    return shots, calls, model_calls
+
+
+def test_agent_batch_one_model_call_with_terminal_done(monkeypatch):
+    batch = ('{"actions":['
+             '{"action":"click","x":960,"y":540,"why":"open chat"},'
+             '{"action":"type","text":".","why":"dot"},'
+             '{"action":"key","key":"enter","why":"send"},'
+             '{"action":"done","reply":"نقطه فرستاده شد."}],"why":"send dot"}')
+    shots, calls, model_calls = _setup_agent_mocks(monkeypatch, iter([batch]))
+    res = ca.run_computer_agent("توی گروه یه نقطه بذار")
+    assert res["ok"] and res["done"] and res["reply"] == "نقطه فرستاده شد."
+    assert res["steps"] == 3 and len(res["actions"]) == 3
+    assert len(model_calls) == 1 and len(shots) == 1  # one vision round-trip total
+    assert "BATCH format" in model_calls[0]["prompt"]
+    assert model_calls[0]["kw"]["session_id"].startswith("ses_vcu_")
+    assert calls["click"] == [("left", 1, 768.0, 432.0)]
+    assert calls["type"] == ["."] and calls["keys"] == ["enter"]
+
+
+def test_agent_batch_followup_reuses_session_and_verifies(monkeypatch):
+    batch = ('{"actions":['
+             '{"action":"click","x":10,"y":10},'
+             '{"action":"type","text":"hello"},'
+             '{"action":"key","key":"enter"}]}')
+    responses = iter([batch, '{"action":"done","reply":"تمام"}'])
+    shots, calls, model_calls = _setup_agent_mocks(monkeypatch, responses)
+    res = ca.run_computer_agent("یه پیام بفرست")
+    assert res["ok"] and res["reply"] == "تمام" and res["steps"] == 3
+    assert len(model_calls) == 2 and len(shots) == 2
+    assert "BATCH format" in model_calls[0]["prompt"]
+    assert "Actions already executed" in model_calls[1]["prompt"]
+    assert "Fresh screenshot attached" in model_calls[1]["prompt"]
+    sid0 = model_calls[0]["kw"]["session_id"]
+    sid1 = model_calls[1]["kw"]["session_id"]
+    assert sid0 and sid0 == sid1
+
+
+def test_agent_batch_stops_on_error_and_replans_without_rest(monkeypatch):
+    batch = ('{"actions":['
+             '{"action":"click","x":10,"y":10},'
+             '{"action":"type","text":"should not run"},'
+             '{"action":"done","reply":"bad"}], "why":"test"}')
+    responses = iter([batch, '{"action":"done","reply":"recovered"}'])
+    shots, calls, model_calls = _setup_agent_mocks(monkeypatch, responses, click_ok=False)
+    res = ca.run_computer_agent("کاری انجام بده")
+    assert res["ok"] and res["reply"] == "recovered"
+    assert calls["type"] == []  # stopped the batch on the failed click
+    assert len(res["actions"]) == 1 and res["actions"][0]["observation"].startswith("error")
+    assert len(model_calls) == 2
+    assert model_calls[0]["kw"]["session_id"] == model_calls[1]["kw"]["session_id"]

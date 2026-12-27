@@ -1,14 +1,17 @@
 """Skydive-style free-form desktop computer-use agent.
 
 Every free-form request that isn't handled by a fast rule goes here:
-screenshot -> vision model (OpenCode DeepSeek/Muse) -> one JSON action ->
-portal/uinput execution -> fresh screenshot -> repeat until done/ask/limits.
+screenshot -> vision model (OpenCode DeepSeek/Muse) -> one JSON action or a
+short action batch -> portal/uinput execution -> fresh screenshot -> repeat.
+Uses a persistent OpenCode session per task and batches predictable steps to
+cut round-trips (the main latency source with CLI vision models).
 """
 from __future__ import annotations
 
 import json
 import re
 import time
+import uuid
 from pathlib import Path
 
 from voice_computer_use.config import settings as S
@@ -65,7 +68,7 @@ def _action_line(a: dict) -> str:
         bits.append("text=" + repr(str(act["text"])[:70]))
     if act.get("why"):
         bits.append("why=" + str(act["why"])[:80])
-    res = a.get("result")
+    res = a.get("observation")
     if res:
         bits.append("-> " + str(res)[:120])
     return " ".join(bits)
@@ -93,7 +96,9 @@ def system_prompt(task: str, image_size: tuple[int, int], active: dict | None = 
         + f"Screenshot pixel size: {w}x{h}. Coordinates are pixels in THIS screenshot (top-left 0,0).\n"
         + (f"{hist_block}" if hist_block else "")
         + f"Actions already executed:\n{acts}\n\n"
-        "Return ONLY ONE JSON object (no markdown fences, no prose) for the single next action:\n"
+        "Return ONLY JSON (no markdown fences, no prose). You can return ONE action, a BATCH of actions, "
+        "ask, or done.\n"
+        "Single action objects:\n"
         '{"action":"click","x":<int>,"y":<int>,"button":"left|right|middle","clicks":1,"why":"short"}\n'
         '{"action":"move","x":<int>,"y":<int>,"why":"short"}\n'
         '{"action":"drag","x1":<int>,"y1":<int>,"x2":<int>,"y2":<int>,"button":"left","duration":0.4,"why":"short"}\n'
@@ -106,8 +111,26 @@ def system_prompt(task: str, image_size: tuple[int, int], active: dict | None = 
         '{"action":"launch_app","app":"telegram|brave|obsidian|opencode|vscode|<desktop-id>.desktop","why":"short"}\n'
         '{"action":"ask","reply":"question to the user (clarification or confirmation before risky action)"}\n'
         '{"action":"done","reply":"short final answer in ' + lang + '"}\n\n'
+        'BATCH format (FAST PATH, use whenever the next steps are predictable without inspecting an '
+        'intermediate screenshot):\n'
+        '{"actions":[<action1>,<action2>,...],"why":"short plan"}\n'
+        'Example (use the CURRENT screenshot coordinates, not these placeholders):\n'
+        '{"actions":[{"action":"click","x":<x>,"y":<y>,"why":"open chat"},'
+        '{"action":"click","x":<x>,"y":<y>,"why":"focus input"},'
+        '{"action":"type","text":"<text>","why":"type message"},'
+        '{"action":"key","key":"enter","why":"send"}],"why":"send message"}\n'
+        "- Up to 6 actions per batch. They run in order without intermediate screenshots; a fresh screenshot "
+        "is taken afterwards (and you will be called again to verify or finish).\n"
+        "- ALWAYS batch when you can already see the target and can predict 2+ consecutive steps: click a "
+        "visible chat/contact row -> click the visible message input -> type the text -> press enter. "
+        "Or click a visible search field -> type query -> press enter.\n"
+        "- Do NOT batch steps that depend on intermediate UI results (search results, menu contents, dialogs, "
+        "loading); return a single action and inspect the next screenshot first.\n"
+        '- You may put {"action":"done","reply":"..."} as the LAST element of a batch ONLY when the request is '
+        'clearly completed by the preceding batch actions (e.g. an explicitly requested short message was typed '
+        'and sent). Otherwise omit done so you get a fresh screenshot to verify. Similarly ask may be last.\n\n'
         "Rules:\n"
-        "- Do the task yourself: plan from the screenshot, act, then inspect the fresh screenshot.\n"
+        "- Do the task yourself: use the screenshot, act, then inspect the fresh screenshot.\n"
         "- Click inside the target app/window; never click the assistant's own floating pill/orb overlay "
         "(small dark capsule with an orange orb near the top center) unless the task is about it.\n"
         "- If the needed app/window isn't visible, use launch_app or hotkey alt+tab first, or click its dock icon.\n"
@@ -119,14 +142,14 @@ def system_prompt(task: str, image_size: tuple[int, int], active: dict | None = 
         "account/permissions), use ask for a brief confirmation unless the user's request already explicitly "
         "ordered that exact action. If unsure/ambiguous or stuck, use ask.\n"
         "- When the goal is complete (or the question is answered), return done with a short reply.\n"
-        "- Never invent coordinates outside the screenshot. One action per response."
+        "- Keep every 'why' very short (max 6 words). Never invent coordinates outside the screenshot."
     )
 
 
-def parse_action(text: str) -> dict | None:
+def _json_candidates(text: str) -> list:
     raw = (text or "").strip()
     if not raw:
-        return None
+        return []
     if raw.startswith("```"):
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
         raw = re.sub(r"\s*```$", "", raw)
@@ -140,14 +163,54 @@ def parse_action(text: str) -> dict | None:
             candidates.append(obj)
         except Exception:
             continue
-    for cand in candidates:
+    return candidates
+
+
+def _parse_candidates(text: str) -> dict | None:
+    for cand in _json_candidates(text):
         try:
             obj = json.loads(cand) if isinstance(cand, str) else cand
         except Exception:
             continue
-        if isinstance(obj, dict) and obj.get("action") in AGENT_ACTIONS:
-            return obj
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("action") in AGENT_ACTIONS:
+            act = obj
+            if act["action"] in ("ask", "done"):
+                return {"actions": [], "terminal": act}
+            return {"actions": [act], "terminal": None}
+        if isinstance(obj.get("actions"), list):
+            actions: list[dict] = []
+            terminal = None
+            for a in obj["actions"]:
+                if not isinstance(a, dict):
+                    continue
+                if a.get("action") not in AGENT_ACTIONS:
+                    continue
+                if a["action"] in ("ask", "done"):
+                    terminal = a
+                    break
+                actions.append(a)
+                if len(actions) >= 8:
+                    break
+            if actions or terminal:
+                return {"actions": actions, "terminal": terminal}
     return None
+
+
+def parse_response(text: str) -> dict | None:
+    """Parse one action or {"actions":[...]} batch. Returns {actions, terminal}."""
+    return _parse_candidates(text)
+
+
+def parse_action(text: str) -> dict | None:
+    """Backward-compatible single-action parser (first action/terminal)."""
+    resp = parse_response(text)
+    if not resp:
+        return None
+    if resp["terminal"] is not None and not resp["actions"]:
+        return resp["terminal"]
+    return resp["actions"][0] if resp["actions"] else None
 
 
 def _coord(act: dict, keys: tuple[str, ...], img_w: int, img_h: int) -> tuple[int, int] | None:
@@ -330,6 +393,23 @@ def _cancelled(task: str, actions: list, model=None, path=None) -> dict:
             "actions": actions, "steps": len(actions), "model": model, "screenshot": path}
 
 
+def _followup_prompt(img_w: int, img_h: int, active: dict | None, new_actions: list,
+                     all_actions: list) -> str:
+    active = active or {}
+    win = " ".join(str(active.get(k) or "") for k in ("app_id", "title")).strip() or "unknown"
+    lines = ["Actions already executed (latest turn):"]
+    for a in new_actions[-10:]:
+        lines.append("- " + _action_line(a))
+    if not new_actions and all_actions:
+        lines.append("- (see earlier session history)")
+    lines.append(f"Fresh screenshot attached: {img_w}x{img_h}. Active window: {win}.")
+    lines.append(
+        "Continue the task. Reply ONLY JSON: one action, {\"actions\":[...]} batch up to 6 actions, "
+        "ask, or done. Batch predictable steps; inspect first when results depend on the screen."
+    )
+    return "\n".join(lines)
+
+
 def run_computer_agent(task: str, *, progress=None, model_override: dict | None = None,
                        cancel_event=None, extra_context: str = "",
                        prior_actions: list | None = None) -> dict:
@@ -349,8 +429,9 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
         return {"ok": False, "intent": "computer_agent", "error_code": "AGENT_DISABLED",
                 "reply": _msg(task, "Computer-use agent is disabled.", "عامل کامپیوتر خاموش است.")}
     max_steps = max(1, min(60, int(acfg.get("max_steps", 25) or 25)))
-    delay = max(0.1, min(2.0, float(acfg.get("action_delay_s", 0.35) or 0.35)))
+    delay = max(0.05, min(2.0, float(acfg.get("action_delay_s", 0.35) or 0.35)))
     timeout = float(acfg.get("model_timeout_s", 120) or 120)
+    batch_max = max(1, min(8, int(acfg.get("max_batch_actions", 6) or 6)))
     model_choice = ((model_override or {}).get("model") or acfg.get("model") or "auto")
     effort = ((model_override or {}).get("effort") or acfg.get("effort") or "low")
     if str(model_choice).lower() == "auto":
@@ -360,11 +441,18 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
 
     history = _history_text(mem.recent(turns=2))
     actions: list[dict] = list(prior_actions or [])
+    start_count = len(actions)
+    limit = start_count + max_steps
     last_model = None
     path = None
-    _progress("acting")
+    session_id = f"ses_vcu_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
+    full_prompt = True
+    is_continuation = bool(start_count)
+    last_new_actions: list[dict] = []
     consecutive_errors = 0
-    for step in range(max_steps):
+    _progress("acting")
+
+    while len(actions) < limit:
         if cancel_event is not None and cancel_event.is_set():
             return _cancelled(task, actions, last_model, path)
         if pol.kill_active():
@@ -389,10 +477,29 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
             active = bridges.active_window()
         except Exception:
             active = None
-        prompt = system_prompt(task, (img_w, img_h), active, history, actions,
-                               extra_context=extra_context)
+        if full_prompt:
+            prompt = system_prompt(task, (img_w, img_h), active, history, actions,
+                                   extra_context=extra_context)
+            # On a continuation after ask/max-steps use a fresh full-context session.
+            if is_continuation and not last_new_actions and len(actions) == start_count:
+                session_id = f"ses_vcu_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
+            sid = session_id
+        else:
+            prompt = _followup_prompt(img_w, img_h, active, last_new_actions, actions)
+            sid = session_id
         r = vision._run_opencode(prompt, path, model=model_choice, effort=effort,
-                                 timeout=timeout, cancel_event=cancel_event)
+                                 timeout=timeout, cancel_event=cancel_event,
+                                 session_id=sid)
+        if (not r.get("ok") and not full_prompt
+                and r.get("error_code") in ("VISION_CLI_ERROR", "VISION_EMPTY")):
+            # Session continuation failed (e.g. stale session): fall back to full prompt + new session.
+            session_id = f"ses_vcu_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
+            prompt = system_prompt(task, (img_w, img_h), active, history, actions,
+                                   extra_context=extra_context)
+            r = vision._run_opencode(prompt, path, model=model_choice, effort=effort,
+                                     timeout=timeout, cancel_event=cancel_event,
+                                     session_id=session_id)
+            full_prompt = True
         if not r.get("ok"):
             if r.get("error_code") == "VISION_CANCELLED" or (
                     cancel_event is not None and cancel_event.is_set()):
@@ -404,10 +511,11 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
                                   f"عامل کامپیوتر خطا داد: {r.get('error_code')}"),
                     "actions": actions, "steps": len(actions),
                     "model": last_model, "screenshot": path}
+        full_prompt = False
         last_model = r.get("model")
         text = (r.get("text") or "").strip()
-        act = parse_action(text)
-        if not act:
+        resp = parse_response(text)
+        if resp is None:
             if text:
                 return {"ok": True, "intent": "computer_agent", "done": True,
                         "reply": text[:1000], "actions": actions, "steps": len(actions),
@@ -417,60 +525,109 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
                                   "پاسخ مدل عامل خالی بود."),
                     "actions": actions, "steps": len(actions), "model": last_model,
                     "screenshot": path}
-        action = act["action"]
-        if action == "done":
-            reply = str(act.get("reply") or "").strip() or _msg(task, "Done.", "انجام شد.")
-            return {"ok": True, "intent": "computer_agent", "done": True,
-                    "reply": reply[:1200], "actions": actions, "steps": len(actions),
-                    "model": last_model, "screenshot": path}
-        if action == "ask":
-            reply = str(act.get("reply") or "").strip() or _msg(
+        batch = list(resp.get("actions") or [])
+        terminal = resp.get("terminal")
+        remaining = limit - len(actions)
+        truncated = len(batch) > remaining
+        if truncated:
+            batch = batch[:remaining]
+            terminal = None
+        if batch and len(batch) > batch_max:
+            if len(batch) > batch_max:
+                # keep only what fits; drop terminal if we couldn't include everything
+                truncated = True
+            batch = batch[:batch_max]
+            terminal = None if truncated else terminal
+        if not batch and terminal is None:
+            return {"ok": False, "intent": "computer_agent", "error_code": "AGENT_EMPTY",
+                    "reply": _msg(task, "Computer-use agent returned no action.",
+                                  "مدل عامل هیچ اکشنی برنگرداند."),
+                    "actions": actions, "steps": len(actions), "model": last_model,
+                    "screenshot": path}
+        if not batch and terminal is not None:
+            if terminal["action"] == "done":
+                reply = str(terminal.get("reply") or "").strip() or _msg(task, "Done.", "انجام شد.")
+                return {"ok": True, "intent": "computer_agent", "done": True,
+                        "reply": reply[:1200], "actions": actions, "steps": len(actions),
+                        "model": last_model, "screenshot": path}
+            reply = str(terminal.get("reply") or "").strip() or _msg(
                 task, "Can you clarify?", "می‌شه دقیق‌تر بگی؟")
             return {"ok": True, "intent": "computer_agent", "asked": True,
                     "reply": reply[:1200], "actions": actions, "steps": len(actions),
                     "model": last_model, "screenshot": path}
-        if cancel_event is not None and cancel_event.is_set():
-            return _cancelled(task, actions, last_model, path)
-        label = f"Agent: {action}"
-        if action in ("click", "type", "key", "hotkey", "open_url", "launch_app"):
-            extra = act.get("why") or act.get("text") or act.get("key") or act.get("keys") or ""
-            if extra:
-                label += f" {str(extra)[:24]}"
-        _progress(label[:60])
-        try:
-            public, obs = perform_action(act, img_w, img_h, cancel_event=cancel_event)
-        except Exception as e:
-            public, obs = {"action": action, "error": type(e).__name__}, f"error: {type(e).__name__}"
-        extra = {}
-        for k in ("text", "why", "x", "y", "x1", "y1", "x2", "y2", "button", "clicks",
-                  "key", "keys", "direction", "amount", "seconds", "url", "app"):
-            if k in act and act.get(k) is not None:
-                v = str(act[k])[:200] if k in ("text", "why", "url") else act[k]
-                extra[k] = v
-        actions.append({"step": step + 1, "action": dict(public, **extra),
-                        "observation": obs})
-        check_detail = {k: v for k, v in public.items() if k not in ("text", "text_preview")}
-        if "text" in act:
-            check_detail["text_chars"] = len(str(act.get("text") or ""))
-        pol.audit("agent_action", "allowed" if obs == "ok" else "error",
-                  {"request": task[:80], **check_detail, "observation": str(obs)[:120]})
-        if obs.startswith("error"):
-            consecutive_errors += 1
+
+        batch_ok = True
+        executed: list[dict] = []
+        for act in batch:
+            if cancel_event is not None and cancel_event.is_set():
+                return _cancelled(task, actions, last_model, path)
+            if pol.kill_active():
+                return {"ok": False, "intent": "computer_agent", "error_code": "KILL_SWITCH_ACTIVE",
+                        "reply": _msg(task, "Kill switch is active; agent stopped.",
+                                      "کلید توقف فعال است؛ عامل متوقف شد."),
+                        "actions": actions, "steps": len(actions), "model": last_model,
+                        "screenshot": path}
+            action = act["action"]
+            label = f"Agent: {action}"
+            if action in ("click", "type", "key", "hotkey", "open_url", "launch_app"):
+                extra = act.get("why") or act.get("text") or act.get("key") or act.get("keys") or ""
+                if extra:
+                    label += f" {str(extra)[:24]}"
+            _progress(label[:60])
+            try:
+                public, obs = perform_action(act, img_w, img_h, cancel_event=cancel_event)
+            except Exception as e:
+                public, obs = {"action": action, "error": type(e).__name__}, f"error: {type(e).__name__}"
+            extra = {}
+            for k in ("text", "why", "x", "y", "x1", "y1", "x2", "y2", "button", "clicks",
+                      "key", "keys", "direction", "amount", "seconds", "url", "app"):
+                if k in act and act.get(k) is not None:
+                    v = str(act[k])[:200] if k in ("text", "why", "url") else act[k]
+                    extra[k] = v
+            record = {"step": len(actions) + 1, "action": dict(public, **extra),
+                      "observation": obs}
+            actions.append(record)
+            executed.append(record)
+            check_detail = {k: v for k, v in public.items() if k not in ("text", "text_preview")}
+            if "text" in act:
+                check_detail["text_chars"] = len(str(act.get("text") or ""))
+            pol.audit("agent_action", "allowed" if obs == "ok" else "error",
+                      {"request": task[:80], **check_detail, "observation": str(obs)[:120]})
+            if obs.startswith("error"):
+                batch_ok = False
+                consecutive_errors += 1
+                break
+            consecutive_errors = 0
+            if obs == "cancelled" or (cancel_event is not None and cancel_event.is_set()):
+                return _cancelled(task, actions, last_model, path)
+            if cancel_event is not None:
+                if cancel_event.wait(delay):
+                    return _cancelled(task, actions, last_model, path)
+            else:
+                time.sleep(delay)
+            if cancel_event is not None and cancel_event.is_set():
+                return _cancelled(task, actions, last_model, path)
+        last_new_actions = executed
+        if not batch_ok:
             if consecutive_errors >= 4:
+                obs = executed[-1]["observation"] if executed else "error"
                 return {"ok": False, "intent": "computer_agent", "error_code": "AGENT_INPUT_FAILED",
                         "reply": _msg(task, f"Agent action failed repeatedly: {obs}",
                                       f"اجرای عمل عامل چند بار خطا داد: {obs}"),
                         "actions": actions, "steps": len(actions), "model": last_model,
                         "screenshot": path}
-        else:
-            consecutive_errors = 0
-        if cancel_event is not None:
-            if cancel_event.wait(delay):
-                return _cancelled(task, actions, last_model, path)
-        else:
-            time.sleep(delay)
-        if cancel_event is not None and cancel_event.is_set():
-            return _cancelled(task, actions, last_model, path)
+            continue
+        if terminal is not None:
+            if terminal["action"] == "done":
+                reply = str(terminal.get("reply") or "").strip() or _msg(task, "Done.", "انجام شد.")
+                return {"ok": True, "intent": "computer_agent", "done": True,
+                        "reply": reply[:1200], "actions": actions, "steps": len(actions),
+                        "model": last_model, "screenshot": path}
+            reply = str(terminal.get("reply") or "").strip() or _msg(
+                task, "Can you clarify?", "می‌شه دقیق‌تر بگی؟")
+            return {"ok": True, "intent": "computer_agent", "asked": True,
+                    "reply": reply[:1200], "actions": actions, "steps": len(actions),
+                    "model": last_model, "screenshot": path}
     return {"ok": False, "intent": "computer_agent", "error_code": "AGENT_MAX_STEPS",
             "reply": _msg(task, f"I reached the step limit ({max_steps}). Say “continue” to keep going.",
                           f"به سقف مراحل ({max_steps}) رسیدم. بگو «ادامه بده» تا ادامه بدم."),

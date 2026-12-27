@@ -103,14 +103,18 @@ trusted voice/text: any request not matched by a simple fast shortcut
    ▼ orchestrator._handle_core fallback (agent.enabled, VOICE_AGENT!=0, not pure chat question)
 computer_agent.run_computer_agent(task, history, extra_context, prior_actions)
    │
-   ├─ loop (bounded agent.max_steps=25, action_delay_s=0.35, kill-switch checked each step):
-   │   1. screen_capture.capture_screenshot() → fresh /tmp/opencode/screen-latest.png + WxH
-   │   2. active window metadata (bridges.active_window) + recent conversation + last actions
-   │   3. OpenCode vision model (DeepSeek V4.1 Flash / Muse Ember 1.1, --file png, agent.effort)
-   │   4. parse ONE validated JSON action:
+   ├─ loop (bounded agent.max_steps=25 per run, action_delay_s=0.25, max_batch_actions=6,
+   │         kill-switch checked each action):
+   │   1. first call: full prompt + persistent OpenCode session (`--session ses_vcu_...`)
+   │      next calls: short follow-up + fresh screenshot on the SAME session
+   │   2. screen_capture.capture_screenshot() → fresh /tmp/opencode/screen-latest.png + WxH
+   │   3. active window metadata (bridges.active_window) + recent conversation + last actions
+   │   4. OpenCode vision model (DeepSeek V4.1 Flash / Muse Ember 1.1, --file png, agent.effort)
+   │   5. parse ONE validated JSON action OR {"actions":[...]} batch (≤6) + optional terminal ask/done:
    │      click/move/drag/type/key/hotkey/scroll/wait/open_url/launch_app/ask/done
-   │   5. execute via portal/uinput (coordinates screenshot px → logical), audit `agent_action`
-   │   6. cancel_event wait(delay) → fresh screenshot → repeat
+   │   6. execute batch sequentially via portal/uinput (coords screenshot px → logical),
+   │      stop batch on first error, audit `agent_action`, wait delay between actions
+   │   7. terminal done → finish; terminal ask → pending; else fresh screenshot → short follow-up
    │
    ├─ done → reply in user's language
    ├─ ask  → store pending agent (task/actions/context, TTL agent.ask_timeout_s=120s);
@@ -175,7 +179,7 @@ in-flight OpenCode vision child process.
 
 | Module | Responsibility |
 | --- | --- |
-| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice, agent incl. enabled/max_steps/action_delay_s/ask_timeout_s/model/effort, game incl. control_confirm/max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
+| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice, agent incl. enabled/max_steps/action_delay_s/max_batch_actions/ask_timeout_s/model/effort, game incl. control_confirm/max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
 | `security/policy.py` | Trusted intent boundary, allow/deny policy, write path rules, kill switch `/run/user/<uid>/computer-use.kill`, audit JSONL |
 | `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
 | `voice/stt.py` | faster-whisper Persian turbo int8, CUDA/CPU fallback, WAV transcription |
@@ -189,7 +193,7 @@ in-flight OpenCode vision child process.
 | `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, **free-form computer-use agent fallback**, pending ask continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + bounded control loop, panel-move commands, active-task cancellation/interrupt |
 | `voice/replies.py` | English reply templates |
 | `voice/vision.py` | OpenCode `--file` screenshot Q&A prompts (guide/control), Persian-aware reply language, action JSON parsing, cancellable/timeout-guarded CLI child process |
-| `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history, JSON action schema + validation, action execution (click/move/drag/type/key/hotkey/scroll/wait/open_url/launch_app/ask/done), audit (`agent_action`), ask/max-step continuation, cancellation |
+| `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history, single-action or batched JSON schema + validation, persistent OpenCode session per task + short follow-ups, sequential batch execution with stop-on-error, audit (`agent_action`), ask/max-step continuation, cancellation |
 | `execution/screen_capture.py` | Portal `shot` screenshot → `/tmp/opencode/screen-latest.png`, size detection via PIL, physical-pixel → logical-coordinate conversion |
 | `execution/portal_input.py` | dbus-next portal RemoteDesktop+ScreenCast client (input), screenshot |
 | `execution/portal_daemon.py` / `portal_client.py` | Persistent portal session socket server and async client proxy |
