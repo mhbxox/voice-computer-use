@@ -354,6 +354,21 @@ def test_settings_panel_toggles_and_persists(monkeypatch):
     _flush()
     assert S.get_path("wake_word.model") == "hey_mycroft"
     assert wake_calls[-1] is True
+    box.cb_tts_voice.set_active_id("fa")
+    _flush()
+    assert S.get_path("tts.voice") == "fa"
+    box.cb_game_model.set_active_id("muse")
+    _flush()
+    assert S.get_path("game.model") == "muse"
+    box.cb_game_effort.set_active_id("high")
+    _flush()
+    assert S.get_path("game.effort") == "high"
+    box.sw_game_control.set_active(False)
+    _flush()
+    assert S.get_path("game.assist_control_enabled") is False
+    box.sw_game_confirm.set_active(False)
+    _flush()
+    assert S.get_path("game.control_confirm") is False
     box._toggle_settings(False)
     _flush()
     assert not box.settings_holder.get_visible()
@@ -414,4 +429,50 @@ def test_panel_tts_echo_guard_pauses_wake_and_blocks_recording(monkeypatch):
     assert box._tts_speaking is False
     assert ("resume", "tts") in calls
     assert ("start", None) in calls
+    off.destroy()
+
+
+def test_panel_keyboard_move_mode(monkeypatch):
+    fb, off, box = _make_box()
+    comp = _attach_compositor(monkeypatch, box)
+    comp.KeyboardMode.EXCLUSIVE = "exclusive"
+    box._monitor_geom = lambda: (1536, 864)
+    box._last_alloc_size = (176, 82)
+    box._moved_by_user = True
+    box._cur_ml, box._cur_mt = 680, 10
+    box._enter_move_mode()
+    assert box._move_mode is True
+
+    class _Key:
+        def __init__(self, keyval, state=0):
+            self.keyval = keyval
+            self.state = state
+
+    assert box._on_window_key_press(box.win, _Key(Gdk.KEY_Right)) is True
+    _flush()
+    assert box._cur_ml == 700 and box._cur_mt == 10
+    assert box._on_window_key_press(box.win, _Key(Gdk.KEY_Down, Gdk.ModifierType.SHIFT_MASK)) is True
+    _flush()
+    assert box._cur_mt == 90
+    assert box._on_window_key_press(box.win, _Key(Gdk.KEY_Return)) is True
+    assert box._move_mode is False
+    # voice/preset move
+    box._move_panel_where("top-right")
+    _flush()
+    assert box._cur_ml == 1536 - 176 - 16
+    from voice_computer_use.config import settings as S
+    pos = S.get_path("ui.panel_pos")
+    assert pos == {"ml": 1536 - 176 - 16, "mt": 16}
+    off.destroy()
+
+
+def test_stop_button_cancels_active_task(monkeypatch):
+    from voice_computer_use.voice import orchestrator
+
+    fb, off, box = _make_box()
+    called = []
+    monkeypatch.setattr(orchestrator, "cancel_current", lambda: (called.append("cancel"), True)[1])
+    box.stop_btn.set_visible(True)
+    box._on_stop_clicked()
+    assert called == ["cancel"]
     off.destroy()

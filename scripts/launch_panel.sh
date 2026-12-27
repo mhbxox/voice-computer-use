@@ -26,8 +26,10 @@ fi
 
 # Ensure portal daemon (holds the RemoteDesktop+ScreenCast session)
 if ! pgrep -f 'execution[.]portal_daemon' >/dev/null 2>&1; then
+  # Close the panel-instance lock fd (9) in the daemon: it must not keep the
+  # panel launcher lock held after the panel exits.
   setsid nohup "$PROJECT/scripts/start_portal_daemon.sh" \
-    >> /tmp/opencode/portal-daemon.log 2>&1 < /dev/null &
+    >> /tmp/opencode/portal-daemon.log 2>&1 < /dev/null 9>&- &
 fi
 
 export LD_LIBRARY_PATH="$PROJECT/.venv/lib/python3.12/site-packages/nvidia/cublas/lib:$PROJECT/.venv/lib/python3.12/site-packages/nvidia/cudnn/lib:${LD_LIBRARY_PATH:-}"

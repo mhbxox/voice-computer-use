@@ -883,6 +883,16 @@ class FloatingBox:
                 except Exception:
                     pass
                 self.layer = True
+                try:
+                    pos = settings_mod.get_path("ui.panel_pos") or {}
+                    if isinstance(pos, dict) and "ml" in pos and "mt" in pos:
+                        self._moved_by_user = True
+                        self._cur_ml = max(0, int(pos["ml"]))
+                        self._cur_mt = max(0, int(pos["mt"]))
+                        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, self._cur_ml)
+                        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, self._cur_mt)
+                except Exception:
+                    pass
             except Exception as e:
                 _debug(f"GtkLayerShell init failed: {e}")
                 self.layer = False
@@ -1067,6 +1077,7 @@ class FloatingBox:
         self._tts_speaking = False
         self._tts_worker = None
         self._settings_open = False
+        self._move_mode = False
         self._settings_suppress = False
         self._settings_mtime = settings_mod.settings_mtime()
         self._settings_tick = 0
@@ -1097,8 +1108,10 @@ class FloatingBox:
             Gdk.EventMask.BUTTON_PRESS_MASK
             | Gdk.EventMask.POINTER_MOTION_MASK
             | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.KEY_PRESS_MASK
         )
         self.win.connect("button-press-event", self._on_press)
+        self.win.connect("key-press-event", self._on_window_key_press)
         self.win.connect("motion-notify-event", self._on_motion)
         self.win.connect("button-release-event", self._on_release)
         self.win.connect("grab-broken-event", self._on_grab_broken)
@@ -1461,7 +1474,10 @@ class FloatingBox:
         _debug(f"release state={self._drag_state} was_click={was_click} zone={zone}")
         if self._drag_state == DragState.DRAGGING and not self._awaiting_commit:
             self._apply_pending()
+        moved = self._drag_state == DragState.DRAGGING
         self._cleanup_drag()
+        if moved and self.layer and self._moved_by_user:
+            self._save_panel_pos()
         if was_click and zone == "status":
             self._enter_typing()
         return True
@@ -1469,8 +1485,142 @@ class FloatingBox:
     def _on_grab_broken(self, widget, event):
         if self._drag_state != DragState.IDLE:
             _debug("grab-broken -> cleanup")
+            moved = self._drag_state == DragState.DRAGGING
             self._cleanup_drag()
+            if moved and self.layer and self._moved_by_user:
+                self._save_panel_pos()
         return False
+
+    # ---------------------------------------------------- panel move (keyboard/voice)
+    def _monitor_geom(self) -> tuple[int, int]:
+        display = Gdk.Display.get_default()
+        mon = self._monitor
+        if mon is None and display is not None:
+            mon = display.get_primary_monitor() or (
+                display.get_monitor(0) if display.get_n_monitors() > 0 else None)
+        if mon is None:
+            return self._monitor_size()
+        g = mon.get_geometry()
+        return int(g.width), int(g.height)
+
+    def _save_panel_pos(self) -> None:
+        try:
+            settings_mod.update_settings({"ui": {"panel_pos": {"ml": int(self._cur_ml),
+                                                              "mt": int(self._cur_mt)}}})
+        except Exception:
+            pass
+
+    def _move_panel_to(self, ml: int, mt: int, save: bool = True) -> bool:
+        if not self.layer or GtkLayerShell is None:
+            return False
+        gw, gh = self._monitor_geom()
+        w, h = self._last_alloc_size
+        if w <= 0:
+            a = self.win.get_allocation()
+            w, h = max(PILL_W, a.width), max(PILL_H, a.height)
+        ml = max(0, min(int(ml), max(0, gw - w)))
+        mt = max(0, min(int(mt), max(0, gh - h)))
+        self._moved_by_user = True
+        self._cur_ml, self._cur_mt = ml, mt
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, ml)
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, mt)
+        if save:
+            self._save_panel_pos()
+        GLib.idle_add(lambda: (self._update_input_region(), False)[1])
+        return True
+
+    def _move_panel_by(self, dx: int, dy: int, save: bool = False) -> bool:
+        return self._move_panel_to(self._cur_ml + int(dx), self._cur_mt + int(dy), save=save)
+
+    def _move_panel_where(self, where: str) -> bool:
+        if not self.layer or GtkLayerShell is None:
+            return False
+        gw, gh = self._monitor_geom()
+        w, h = self._last_alloc_size
+        if w <= 0:
+            a = self.win.get_allocation()
+            w, h = max(PILL_W, a.width), max(PILL_H, a.height)
+        gap = 16
+        where = (where or "center").lower()
+        if where == "top-left":
+            ml, mt = gap, gap
+        elif where == "top-right":
+            ml, mt = gw - w - gap, gap
+        elif where == "bottom-left":
+            ml, mt = gap, gh - h - gap
+        elif where == "bottom-right":
+            ml, mt = gw - w - gap, gh - h - gap
+        elif where == "left":
+            ml, mt = gap, (gh - h) // 2
+        elif where == "right":
+            ml, mt = gw - w - gap, (gh - h) // 2
+        elif where == "top":
+            ml, mt = (gw - w) // 2, gap
+        elif where == "bottom":
+            ml, mt = (gw - w) // 2, gh - h - gap
+        else:
+            ml, mt = (gw - w) // 2, min(TOP_MARGIN, max(0, gh - h))
+        return self._move_panel_to(ml, mt, save=True)
+
+    def _enter_move_mode(self) -> bool:
+        if self._move_mode:
+            return False
+        self._move_mode = True
+        if self.stack.get_visible_child_name() == "entry":
+            self.stack.set_visible_child_name("status")
+        if self.layer and GtkLayerShell is not None:
+            try:
+                GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+                if self._owns_window:
+                    self.win.present()
+            except Exception:
+                pass
+        self._set_orb_state(ORB_WAITS)
+        self._set_status("Move: arrows/WASD · Enter/Esc done")
+        return True
+
+    def _exit_move_mode(self) -> bool:
+        if not self._move_mode:
+            return False
+        self._move_mode = False
+        if self.layer and GtkLayerShell is not None:
+            try:
+                GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.ON_DEMAND)
+            except Exception:
+                pass
+        self._save_panel_pos()
+        if not self.recording and not self.busy:
+            self._set_orb_state(ORB_LISTENING)
+            self._set_status("Ready")
+        return True
+
+    def _toggle_move_mode(self) -> bool:
+        if self._move_mode:
+            self._exit_move_mode()
+        else:
+            self._enter_move_mode()
+        return False
+
+    def _on_window_key_press(self, widget, event) -> bool:
+        if not self._move_mode:
+            return False
+        key = event.keyval
+        if key in (Gdk.KEY_Escape, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._exit_move_mode()
+            return True
+        step = 80 if (int(getattr(event, "state", 0)) & int(Gdk.ModifierType.SHIFT_MASK)) else 20
+        dx = dy = 0
+        if key in (Gdk.KEY_Left, Gdk.KEY_a, Gdk.KEY_A):
+            dx = -step
+        elif key in (Gdk.KEY_Right, Gdk.KEY_d, Gdk.KEY_D):
+            dx = step
+        elif key in (Gdk.KEY_Up, Gdk.KEY_w, Gdk.KEY_W):
+            dy = -step
+        elif key in (Gdk.KEY_Down, Gdk.KEY_s, Gdk.KEY_S):
+            dy = step
+        if dx or dy:
+            self._move_panel_by(dx, dy, save=False)
+        return True
 
     # ---------------------------------------------------- keyboard & focus
     def _release_keyboard_focus(self) -> None:
@@ -1627,7 +1777,8 @@ class FloatingBox:
         self.sw_auto_end = mk_switch("auto_end.enabled")
         self.sw_continuous = mk_switch("continuous_listen")
         self.sw_preview = mk_switch("preview.enabled")
-        self.cb_tts_voice = mk_combo([(v, v) for v in ("en", "en-us", "en-gb", "fa")], "tts_voice")
+        from voice_computer_use.voice import tts as tts_mod
+        self.cb_tts_voice = mk_combo([(v, v) for v in tts_mod.voice_choices()], "tts_voice")
         self.sw_tts = mk_switch("tts.enabled")
         self.sw_mouse_kb = mk_switch("mouse_keyboard_voice.enabled")
         add_card([
@@ -1647,6 +1798,22 @@ class FloatingBox:
         add_card([
             ("Default model", self.cb_model, None),
             ("Default effort", self.cb_effort, None),
+        ])
+
+        add_section("GAME ASSIST")
+        self.sw_screen_help = mk_switch("game.screen_help_enabled")
+        self.sw_game_control = mk_switch("game.assist_control_enabled")
+        self.sw_game_confirm = mk_switch("game.control_confirm")
+        self.cb_game_model = mk_combo(
+            [(key, model_policy.model_label(key)) for key in ("auto", "deepseek", "muse")],
+            "game_model")
+        self.cb_game_effort = mk_combo([(e, e) for e in model_policy.EFFORT_CHOICES], "game_effort")
+        add_card([
+            ("Screen help (vision)", self.sw_screen_help, None),
+            ("Game mouse / keyboard", self.sw_game_control, None),
+            ("Confirm control steps", self.sw_game_confirm, None),
+            ("Vision model", self.cb_game_model, None),
+            ("Vision effort", self.cb_game_effort, None),
         ])
 
         # footer actions
@@ -1680,12 +1847,18 @@ class FloatingBox:
             self.sw_preview.set_active(bool(cfg["preview"]["enabled"]))
             self.sw_tts.set_active(bool(cfg["tts"]["enabled"]))
             self.sw_mouse_kb.set_active(bool(cfg.get("mouse_keyboard_voice", {}).get("enabled", True)))
+            gcfg = cfg.get("game", {})
+            self.sw_screen_help.set_active(bool(gcfg.get("screen_help_enabled", True)))
+            self.sw_game_control.set_active(bool(gcfg.get("assist_control_enabled", True)))
+            self.sw_game_confirm.set_active(bool(gcfg.get("control_confirm", True)))
+            self.cb_game_model.set_active_id(str(gcfg.get("model", "auto")))
+            self.cb_game_effort.set_active_id(str(gcfg.get("effort", "auto")))
             wm = cfg["wake_word"].get("model", "hey_jarvis")
             if self.cb_wake_model.set_active_id(wm) is None:
                 self.cb_wake_model.set_active_id("hey_jarvis")
-            tv = cfg["tts"].get("voice", "en")
+            tv = cfg["tts"].get("voice", "auto")
             if self.cb_tts_voice.set_active_id(tv) is None:
-                self.cb_tts_voice.set_active_id("en")
+                self.cb_tts_voice.set_active_id("auto")
             self.cb_model.set_active_id(cfg.get("opencode", {}).get("default_model", "deepseek"))
             self.cb_effort.set_active_id(cfg.get("opencode", {}).get("default_effort", "auto"))
         except Exception as e:
@@ -1742,6 +1915,10 @@ class FloatingBox:
             elif which == "effort":
                 from voice_computer_use.voice import model_policy
                 model_policy.set_default_effort(val)
+            elif which == "game_model":
+                settings_mod.update_settings({"game": {"model": val}})
+            elif which == "game_effort":
+                settings_mod.update_settings({"game": {"effort": val}})
             self._set_status("Settings updated")
             GLib.timeout_add(1200, self._restore_idle_status)
         except Exception as e:
@@ -1963,14 +2140,18 @@ class FloatingBox:
         self._queue_depth = depth
         self.busy = bool(active or depth > 0)
         self._sync_dot()
-        if active:
-            self.stop_btn.set_visible(False)
-            if not self.recording:
-                self._set_orb_state(ORB_THINKING)
+        if self.busy and not self.recording:
+            self._reveal(self.stop_btn)
+            self._set_orb_state(ORB_THINKING)
         return False
 
     def _cancel_queue_and_speech(self) -> None:
         removed = 0
+        try:
+            from voice_computer_use.voice import orchestrator as _orch
+            _orch.cancel_current()
+        except Exception:
+            pass
         try:
             removed = self._cmd_queue.clear_pending()
         except Exception:
@@ -2377,11 +2558,23 @@ class FloatingBox:
                         elif cmd == "reload_config":
                             GLib.idle_add(self._reload_settings_now)
                             resp = {"ok": True}
+                        elif cmd == "move_mode":
+                            GLib.idle_add(self._toggle_move_mode)
+                            resp = {"ok": True, "move_mode": not self._move_mode}
+                        elif cmd == "move_panel":
+                            where = str(req.get("where") or "center")
+                            GLib.idle_add(lambda w=where: (self._move_panel_where(w), False)[1])
+                            resp = {"ok": True, "where": where}
+                        elif cmd in ("cancel", "stop"):
+                            GLib.idle_add(self._cancel_queue_and_speech)
+                            resp = {"ok": True, "stopping": True}
                         elif cmd == "state":
                             st = "recording" if self.recording else ("busy" if self.busy else "idle")
                             resp = {"ok": True, "state": st, "recording": bool(self.recording),
                                     "busy": bool(self.busy), "queue": int(self._queue_depth),
-                                    "tts_speaking": bool(self._tts_speaking)}
+                                    "tts_speaking": bool(self._tts_speaking),
+                                    "move_mode": bool(self._move_mode),
+                                    "pos": [int(self._cur_ml), int(self._cur_mt)]}
                         else:
                             resp = {"ok": False, "error": f"unknown cmd {cmd}"}
                         conn.sendall((json.dumps(resp) + "\n").encode())
