@@ -53,9 +53,9 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   on the faster model; batching + persistent sessions cut typical tasks from ~50s to 1–2 vision calls. Inspect
   why a run was slow via timestamps of `agent_action` lines in `logs/audit-*.jsonl` (model time = gap between
   actions/log start; action delay is only `agent.action_delay_s` 0.25s).
-- **Agent asks a question and waits**: it needs clarification or confirmation (e.g. sending a message/delete).
-  Reply «بله»/`yes` or give the detail; the same task continues with previous actions. «نه/لغو» cancels; pending
-  ask expires after `agent.ask_timeout_s` (120s).
+- **Agent asks a question and waits**: only when an essential detail is genuinely missing (there is no
+  confirmation/approval step; explicit commands run directly). Reply with the detail; the same task continues
+  with previous actions. «نه/لغو» cancels; pending ask expires after `agent.ask_timeout_s` (120s).
 - **Agent stops at step limit (`AGENT_MAX_STEPS`)**: say «ادامه بده»/`continue` to resume with action history, or
   raise `agent.max_steps` (max 60). Check `actions`/audit `agent_action` entries in `logs/audit-*.jsonl` to see
   what it did.
@@ -77,8 +77,8 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   You can steer with a follow-up instruction or rerun with more specific wording/Language. For games that
   capture the pointer, keys/F8 panel move + Screen Help or keyboard-only guidance may work better.
 - **Agent too broad / unwanted actions**: set `agent.enabled=false` or say «عامل کامپیوتر رو خاموش کن»; use
-  `agent.max_steps=1..5`, enable preview mode for approval, or keep the kill switch handy. Model output is
-  treated as untrusted data; never leave it running on pages with untrusted instructions.
+  `agent.max_steps=1..5`, use **■ Stop**, or keep the kill switch handy. Model output is treated as untrusted
+  data; never leave it running on pages with untrusted instructions.
 
 ## Screen Help / Game Assist
 
@@ -101,9 +101,8 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   mode (F8) works regardless.
 - **Stop / cancel**: press ■ Stop on the panel (visible while busy) or send `{"cmd":"stop"}` / `{"cmd":"cancel"}`
   to `panel.sock`; this cancels the loop, clears the queue and kills an in-flight vision CLI call.
-- **Confirmation / preview**: Game Assist control asks for confirmation by default (`game.control_confirm=true`);
-  approve with `yes`/`بله`, deny with `no`/`لغو`. Toggle "Confirm control steps" in Settings or say «تایید
-  کنترل بازی رو خاموش کن» to run control requests directly (preview mode still gates when enabled).
+- **No confirmation prompts**: Game Assist control and agent tasks run directly; there is no preview/approve
+  step. Use **■ Stop** or the kill switch to stop an active task.
 - **Unexpected spam of inputs**: set `game.assist_control_enabled=false` / `game.max_steps=1`; audit log
   `logs/audit-*.jsonl` has `game_control` entries.
 
@@ -148,8 +147,6 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   running.
 - **Settings panel**: toggle button `⋯`; dropdown menus styled dark; changes saved automatically to
   `assistant.json`; wake toggle controls wake daemon via `wake.sock`.
-- **Preview stuck**: pending preview expires after 120s automatically; say `yes`/«تایید» or `no`/«لغو»;
-  `clear_pending_preview` in tests; no execution occurs until approval.
 
 ## AT-SPI / Telegram / Obsidian
 

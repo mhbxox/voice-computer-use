@@ -39,19 +39,17 @@ Replies can be spoken with offline English/Persian TTS.
   task, that task finishes first and its session is deleted only afterwards—and you can reopen the panel at
   any time with a fresh session) and only short follow-ups are sent, so typical tasks take 1–2 vision calls
   instead of one call per click. It carries
-  action + conversation history, replies in your language, asks clarification/confirmation for ambiguous or
-  sensitive steps, can be steered by a new typed instruction or cancelled with **■ Stop**, and is bounded
-  (`agent.max_steps`, default 25). Inspired by OpenAI Skydive's watch-act-replan loop, adapted to local
-  OpenAI/OpenCode models and COSMIC portal input.
+  action + conversation history, replies in your language, executes requested actions directly with **no
+  approval/confirmation step** (it only asks if an essential detail is genuinely missing), can be steered by a
+  new typed instruction or cancelled with **■ Stop**, and is bounded (`agent.max_steps`, default 25). Inspired
+  by OpenAI Skydive's watch-act-replan loop, adapted to local OpenAI/OpenCode models and COSMIC portal input.
 - **Screen Help / Game Assist (generic, not game-specific)**: fast screenshot Q&A for tooltips, menus,
   inventory/skills/crafting, “what is this / what next / how do I open …”, plus a short game-focused control
-  loop (default max 4 steps, confirmation `game.control_confirm=true`, fresh screenshot after each action).
+  loop (runs directly with no confirmation, default max 4 steps, fresh screenshot after each action).
   Works for DOS2 in Bottles and any other game/desktop UI; reads Persian AI-translated or English screens.
   Disable parts in Settings → Game Assist or `agent.enabled`/`game.*` config.
 - **Shared conversation memory**: last conversation turns are shared across local qwen and OpenCode models
   (including model switches); questions/chat get conversational replies, imperatives are executed.
-- **Preview / confirm mode**: shows a full English plan before side-effecting actions and waits for
-  approve/deny, with a 120s auto-cancel TTL. Read-only commands bypass preview.
 - **OpenCode models & effort**: only DeepSeek V4.1 Flash and Muse Ember 1.1; selectable default model/effort
   (`auto|low|medium|high|max`), automatic per-task choice, persistent defaults and one-shot per-task overrides.
 - **Computer-use tools**:
@@ -131,11 +129,10 @@ Details: [docs/SETUP.md](docs/SETUP.md) · [docs/USAGE.md](docs/USAGE.md) · [do
 - Models: «مدل دیفالت رو بذار روی میوز» / «افورت دیفالت رو بذار روی high» / «حالت دیفالت رو بذار روی میوز اتوماتیک» / «این تسک رو با دیپ‌سیک روی افورت high انجام بده»
 - Free-form computer-use agent: «توی گروه هور اند هور یه نقطه بذار» / «توی بریو دنبال قیمت دلار بگرد و اولین نتیجه رو باز کن» / «توی تلگرام به علی پیام بده که فردا میام» / «این پنجره رو ببند» / «یه اسکرین‌شات از صفحه بگیر و بفرست» — anything that isn't a simple shortcut goes to the agent automatically
 - Screen Help / Game Assist: «این تولتیپ چیه؟» / «این مهارت رو توضیح بده» / «از صفحه عکس بگیر و بگو چی می‌بینی» / «چطور برم توی منوی Crafting؟» / `what should I do next?`
-- Game Assist control: «خودت برو توی منوی Skills و بازش کن» / «برو توی اینونتوری» / `click on Crafting` (explicit imperatives; confirmation before acting by default, bounded steps, Stop button)
+- Game Assist control: «خودت برو توی منوی Skills و بازش کن» / «برو توی اینونتوری» / `click on Crafting` (explicit imperatives; runs directly with no confirmation, bounded steps, Stop button)
 - Panel move: «پنل رو ببر بالا راست» / «پنل رو ببر وسط» / `move panel to bottom left` (or F8 + arrows)
 - TTS voice: «صدای فارسی رو انتخاب کن» / «صدای انگلیسی» / «صدای خودکار» / «صدا رو روشن کن»
-- Modes: «حالت wake word رو روشن کن» / «حالت preview رو روشن کن» / «عامل کامپیوتر رو خاموش کن» / «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» / «حافظه رو پاک کن» / `doctor`
-- Preview answers: approve `yes` / `approve` / «بله» / «تایید» / «انجام بده»; deny `no` / `cancel` / «نه» / «لغو»
+- Modes: «حالت wake word رو روشن کن» / «عامل کامپیوتر رو خاموش کن» / «راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن» / «حافظه رو پاک کن» / `doctor`
 
 Full reference: [docs/USAGE.md](docs/USAGE.md).
 
@@ -149,14 +146,14 @@ wake_daemon.py (openWakeWord) ──┐
 ┌───────────────────────────────┴────────────────────────────────┐
 │ floating_box.py (GTK3 + GtkLayerShell)                        │
 │  orb states · settings panel · VAD audio capture · queue       │
-│  replies · echo-guarded TTS (Piper fa/en) · preview orb        │
+│  replies · echo-guarded TTS (Piper fa/en) · orb states         │
 │  F8 move mode / voice panel move · Stop cancels active task    │
 └───────────────┬───────────────────────────────────────────────┘
                 │ orchestrator.handle_text()
                 ▼
 ┌───────────────────────────────────────────────────────────────┐
 │ voice/orchestrator.py                                         │
-│  rule intents · preview wrapper · memory · model overrides    │
+│  rule intents · agent fallback · memory · model overrides      │
 │  planner fallback (qwen / OpenCode) · chat fallback           │
 │  Screen Help / Game Assist (vision + bounded control loop)    │
 └───────┬───────────────────────┬──────────────────────┬────────┘
@@ -193,14 +190,13 @@ Important settings (editable in Settings panel, voice commands, or JSON; hot-rel
 - `auto_end.enabled`, `silence_ms`, `initial_silence_ms`, `max_duration_s`
 - `continuous_listen`, `queue_max`
 - `tts.enabled`, `engine` (`auto|piper|spd-say`), `voice` (`auto`, Persian/English Piper voice name or `fa`/`en`)
-- `preview.enabled`, `timeout_s` (default 120s)
 - `conversation.memory_turns` (default 2)
 - `opencode.default_model` (`deepseek|muse|auto`), `default_effort` (`auto|low|medium|high|max`)
 - `mouse_keyboard_voice.enabled`
 - `agent.enabled` (default true), `agent.max_steps` (default 25, max 60), `agent.action_delay_s` (0.25),
   `agent.max_batch_actions` (6), `agent.ask_timeout_s` (120), `agent.model_timeout_s` (120),
   `agent.model` (`auto|deepseek|muse`), `agent.effort` (`auto|low|medium|high|max`, default `low` for fast steps; `low` is the lowest available OpenCode variant — `minimal`/`none` are rejected by the provider)
-- `game.screen_help_enabled`, `game.assist_control_enabled`, `game.control_confirm` (default true),
+- `game.screen_help_enabled`, `game.assist_control_enabled`,
   `game.max_steps` (default 4, max 10), `game.action_delay_s` (default 0.6),
   `game.model` (`auto|deepseek|muse`), `game.effort` (default `low`)
 - `ui.panel_pos` (`{ml, mt}` saved panel position)
@@ -218,16 +214,17 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 110 passed
+# 114 passed
 ```
 
-Tests cover VAD endpointing, FIFO queue bounds/ordering, preview approve/deny/TTL/read-only bypass,
-English replies, conversation memory & cross-backend history, model policy allowlist, doctor JSON schema,
-voice mouse/keyboard dry-run & mocked execution, TTS worker + Persian Piper/fallback selection, wake-word
-model/trigger, panel settings/queue/preview/TTS echo guard, F8 keyboard move mode & persistence,
-Skydive-style free-form computer agent (action JSON, multi-step execution, ask/continue/deny, stop, preview
-gating, rule non-hijacking, safety validation), vision prompts/JSON action parsing, Screen Help/Game Assist
-flow + cancellation + preview gating, and STT game vocabulary/auto language.
+Tests cover VAD endpointing, FIFO queue bounds/ordering, English replies, conversation memory &
+cross-backend history, model policy allowlist, doctor JSON schema, voice mouse/keyboard dry-run & mocked
+execution, TTS worker + Persian Piper/fallback selection, wake-word model/trigger, panel settings/queue/TTS
+echo guard, clickable text entry, F8 keyboard move mode & persistence, direct execution with no
+approval/preview gating (legacy preview config ignored), Skydive-style free-form computer agent (action JSON,
+multi-step execution, clarification continuation, stop, rule non-hijacking, safety validation), vision
+prompts/JSON action parsing, Screen Help/Game Assist flow + cancellation, and STT game vocabulary/auto
+language.
 
 - **Automated CI** runs the test suite on `ubuntu-24.04` under `xvfb-run` (see `.github/workflows/tests.yml`).
   It installs `at-spi2-core` and `gsettings-desktop-schemas`; the doctor's AT-SPI probe runs in a child

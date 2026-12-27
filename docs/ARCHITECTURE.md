@@ -22,8 +22,8 @@
                                      v
 +--------------------------------------------------------------------------------+
 | voice/orchestrator.py                                                          |
-|  1. preview pending approve/deny/expiry  2. settings/doctor/mouse-keyboard     |
-|  3. model default / temporary overrides  4. rule intents                       |
+|  1. pending agent clarification          2. settings/doctor/mouse-keyboard     |
+|  3. model defaults / temp overrides      4. rule intents + agent fallback      |
 |  5. planner fallback (qwen / OpenCode)   6. conversational chat fallback       |
 |  shared memory (voice/memory.py), replies (voice/replies.py)                   |
 +------+-------------------------+----------------------+------------------------+
@@ -44,7 +44,7 @@
 
 | Process | Entrypoint | Purpose |
 | --- | --- | --- |
-| Floating panel | `voice-panel` (`ui/floating_box.py:main`, launched by `scripts/launch_panel.sh`) | UI, audio capture, VAD, queue, TTS playback, preview pending display |
+| Floating panel | `voice-panel` (`ui/floating_box.py:main`, launched by `scripts/launch_panel.sh`) | UI, audio capture, VAD, queue, TTS playback, direct command execution |
 | Portal daemon | `python -m voice_computer_use.execution.portal_daemon` (`scripts/start_portal_daemon.sh`) | Owns one persistent RemoteDesktop+ScreenCast session, socket `~/.local/state/voice-computer-use/portal.sock` |
 | Wake daemon | `voice-wake-word.service` → `python -m voice_computer_use.voice.wake_daemon` | openWakeWord always-on detection, control socket `wake.sock` |
 | MCP server | `voice-computer-use` (`server.py:main`) | MCP tools for AT-SPI/portal/windows/doctor/mouse/keyboard/etc. |
@@ -90,7 +90,6 @@ CommandQueue single worker (bounded max 10 pending, active never dropped)
    ▼
 orchestrator.handle_text(text, execute=True, on_progress)
    │
-   ├─ preview pending/approve/deny/TTL logic
    ├─ model override parse + execution
    ├─ reply displayed via GLib.idle_add
    └─ if tts.enabled: TTSWorker.speak(reply) → echo guard pauses wake/mic while speaking
@@ -127,9 +126,9 @@ computer_agent.run_computer_agent(task, history, extra_context, prior_actions)
 Interrupt/steer: `orchestrator.interrupt_current()` sets the cancel event only when an agent/game task is
 active; the panel calls it when the user types a new instruction while busy. **■ Stop** calls
 `cancel_current()`, which also terminates an in-flight OpenCode child process group. Pending agent state is
-handled in `handle_text` before normal routing (approve/clarify continues with prior actions; deny clears).
+handled in `handle_text` before normal routing (clarification continues with prior actions; cancel clears).
 The agent only receives UI primitives (no shell tool); keys/hotkeys, URLs and `.desktop` ids are validated,
-and the model is prompted to `ask` before sensitive actions.
+and the model is instructed to act directly without asking for confirmation/approval.
 
 ### Screen Help / Game Assist pipeline
 
@@ -145,13 +144,12 @@ vision.analyze_screen(question, image, mode=guide|control, history)
    │  child process group with timeout + cancel_event (■ Stop)
    ▼
 guide: Persian/English explanation (read-only)
-control loop (bounded max_steps=1..10, action_delay_s):
+control loop (runs directly, no confirmation; bounded max_steps=1..10, action_delay_s):
    parse ONE JSON action {click|move|key|wait|ask|done}
    validate/clamp screenshot-pixel coords → screenshot_to_logical() (1920×1080 → 1536×864)
    execute voice_input.click/move/press_keys (portal move + uinput mouse/keyboard)
    audit "game_control" → fresh screenshot → next model step
-   (control imperatives require confirmation preview by default: game.control_confirm=true;
-    keys limited to a single safe token, no model-supplied modifier combos)
+   (keys limited to a single safe token, no model-supplied modifier combos)
 ```
 
 Panel movement uses `GtkLayerShell` left/top margins (not pointer drag) so F8/voice move works while a game
@@ -164,13 +162,11 @@ in-flight OpenCode vision child process.
 ### State machines
 
 - **Orb/panel**: `listening` (idle) → `hearing` (recording) / `thinking` (STT/plan) → `acting` (side-effect
-  boundary from `on_progress("acting")`) → `done` (transient) or `waits` (preview pending/error/entry).
+  boundary from `on_progress("acting")`) → `done` (transient) or `waits` (error/needs entry).
 - **Recording/VAD**: idle → listening → speech detected → trailing silence or max duration → finalize/queue;
   manual stop/cancel transitions; initial silence aborts to `Heard nothing`.
 - **Wake/echo**: wake daemon listens when enabled; panel sends `pause` reasons `recording` and `tts`;
   daemon requires `patience_frames` consecutive scores ≥ threshold and cooldown; resumes when reasons clear.
-- **Preview**: plan → `PendingPreview` cache (TTL 120s) → approve executes cached raw command bypassing
-  preview; deny/expiry clears; unrelated text returns `preview_pending`; read-only intents bypass.
 - **Computer-use agent**: task → screenshot/model/action loop (bounded) → `done`/`ask`/limit/cancel;
   `ask` stores `PendingAgent` and the next user reply resumes the task with prior action history; typed new
   input interrupts an active agent (`interrupt_current`); kill switch is checked every step. The panel
@@ -190,7 +186,7 @@ in-flight OpenCode vision child process.
 
 | Module | Responsibility |
 | --- | --- |
-| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, preview, conversation, opencode, mouse_keyboard_voice, agent incl. enabled/max_steps/action_delay_s/max_batch_actions/ask_timeout_s/model/effort, game incl. control_confirm/max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
+| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, conversation, opencode, mouse_keyboard_voice, agent incl. enabled/max_steps/action_delay_s/max_batch_actions/ask_timeout_s/model/effort, game incl. max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
 | `security/policy.py` | Trusted intent boundary, allow/deny policy, write path rules, kill switch `/run/user/<uid>/computer-use.kill`, audit JSONL |
 | `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
 | `voice/stt.py` | faster-whisper Persian turbo int8, CUDA/CPU fallback, WAV transcription |
@@ -201,7 +197,7 @@ in-flight OpenCode vision child process.
 | `voice/memory.py` | Shared conversation JSON history (last turns, backend-agnostic), clear, prompt formatting |
 | `voice/model_policy.py` | Allowed models (DeepSeek V4.1 Flash, Muse Ember 1.1; no DeepSeek Pro), effort policy, `auto` heuristic, per-task resolution, default persistence |
 | `voice/planner.py` | qwen/Ollama JSON planner + OpenCode CLI planner (`--format json`), schema validation, `_plan_to_command`, `chat_reply` with history + model/effort |
-| `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, preview wrapper, temporary overrides, **free-form computer-use agent fallback**, pending ask continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + bounded control loop, panel-move commands, active-task cancellation/interrupt |
+| `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, temporary overrides, **free-form computer-use agent fallback**, pending clarification continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + direct bounded control loop, panel-move commands, active-task cancellation/interrupt |
 | `voice/replies.py` | English reply templates |
 | `voice/vision.py` | OpenCode `--file` screenshot Q&A prompts (guide/control), Persian-aware reply language, action JSON parsing, cancellable/timeout-guarded CLI child process |
 | `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history, single-action or batched JSON schema + validation, panel-lifetime persistent OpenCode session (open on panel start, shared across tasks, deleted on close; stale sessions cleaned on next open) + short follow-ups, sequential batch execution with stop-on-error, audit (`agent_action`), ask/max-step continuation, cancellation |
@@ -217,7 +213,7 @@ in-flight OpenCode vision child process.
 | `execution/semantic.py` | AT-SPI semantic click/type using ref snapshots |
 | `observation/atspi_worker.py` | AT-SPI snapshots, deterministic resolver, Telegram chat row Press action |
 | `diagnostics/doctor.py` | 12 health checks, single JSON schema, CLI `voice-doctor --json`, saves latest report; AT-SPI probe isolated in a child process so dbind/GLib traps cannot crash the doctor |
-| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`, state includes agent_session), audio/VAD/queue/TTS integration, preview orb, drag + F8 keyboard/voice panel move with persisted position; opens panel-lifetime agent session on run and closes/deletes it on destroy |
+| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`, state includes agent_session), audio/VAD/queue/TTS integration, orb states, drag + F8 keyboard/voice panel move with persisted position; opens panel-lifetime agent session on run and closes/deletes it on destroy |
 | `server.py` | FastMCP server: AT-SPI/UI tools, portal/window/doctor/mouse/keyboard tools, policy audit |
 | `scripts/` | Launch/install/F9+F8 shortcuts/portal helper scripts, `panel_move_hotkey.sh`, `download_tts_voice.sh`; `launch_panel.sh` guards single visible instance via lock + live panel.sock probe (background-closed panels don't block reopening) |
 
@@ -236,5 +232,5 @@ in-flight OpenCode vision child process.
 ## Security model
 
 See [SECURITY.md](SECURITY.md). Only text entering the orchestrator (voice/text from trusted user) creates
-intents; screen/AT-SPI/planner outputs are data. Policy allow/deny, write roots, kill switch, audit log and
-preview confirmation add defense in depth.
+intents; screen/AT-SPI/planner outputs are data. Policy allow/deny, write roots, kill switch, bounded steps, Stop/cancel
+and audit log add defense in depth.

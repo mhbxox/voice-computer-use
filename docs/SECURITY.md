@@ -31,14 +31,6 @@ This assistant controls the desktop, so trust boundaries are explicit.
   snapshots). Verify with `scripts/verify_audit_log.py`.
 - `logs/` and `src/logs/` are ignored by git.
 
-## Preview / confirmation mode
-
-- When enabled, every side-effecting action first produces an English human-readable explanation and is cached
-  as `PendingPreview` with a 120s TTL. Execution requires explicit approval (English/Persian approve tokens);
-  unrelated commands do not execute while waiting. Read-only commands bypass.
-- High-risk mouse/keyboard actions are audited; voice mouse/keyboard control can be disabled in Settings
-  (`mouse_keyboard_voice.enabled`) or voice.
-
 ## Computer-use agent, Screen Help / Game Assist
 
 - **Screenshots leave the machine when the agent or Screen Help is used**: the current full-screen capture is
@@ -61,9 +53,11 @@ This assistant controls the desktop, so trust boundaries are explicit.
   http/https URLs, launch `.desktop` apps, wait, ask or finish. It cannot execute shell commands directly from
   the model: keys/hotkeys are restricted to short alphanumeric tokens, URLs must be http/https, and app ids
   must match a `.desktop` pattern. Coordinates are clamped to the screenshot then scaled to logical screen
-  coordinates. The model is prompted to `ask` for confirmation before sending/deleting/purchasing/changing
-  sensitive settings unless the user already explicitly ordered that exact action; pending asks expire after
-  `agent.ask_timeout_s` (120s). Preview mode gates agent tasks too. Each action is audited as `agent_action`
+  coordinates. There is no approval/confirmation gate: commands and agent actions execute directly and the
+  model is instructed to act on explicit requests without asking for confirmation/approval (it may ask only
+  if essential information is genuinely missing; pending asks expire after `agent.ask_timeout_s`, 120s).
+  Safety relies on bounded steps (`agent.max_steps`), Stop/cancel, kill switch, validated action schema and
+  audit. Each action is audited as `agent_action`
   (no full typed text, only length/preview). The loop is bounded (`agent.max_steps`, default 25), checks the
   kill switch every step, and can be interrupted/stopped with **■ Stop** or a new typed instruction.
 - The latest screenshot is staged at `/tmp/opencode/screen-latest.png` and overwritten on each request; portal
@@ -74,10 +68,9 @@ This assistant controls the desktop, so trust boundaries are explicit.
   constrained JSON action
   (`click|move|key|wait|ask|done`), coordinates are clamped to the screenshot and converted to screen space,
   only one action runs per step, and the loop is bounded (default 4, max 10 steps, delay ≥0.1s).
-- **Control is optional, confirmed and auditable**: `game.assist_control_enabled` disables mouse/keyboard
-  actions while keeping read-only Screen Help; explicit control imperatives are required. By default
-  `game.control_confirm=true` adds a preview plan that must be approved (`yes`/`بله`) before any control action;
-  preview mode also gates control commands. Keys from the model are restricted to a single alphanumeric token
+- **Control is optional and auditable**: `game.assist_control_enabled` disables mouse/keyboard actions while
+  keeping read-only Screen Help; explicit control imperatives are required and execute directly with no
+  confirmation step. Keys from the model are restricted to a single alphanumeric token
   (no modifier combos). Every injected action is audited with tool `game_control` (action, pixel coordinates,
   reason, allowed/error). The panel Stop button / `cancel` socket command sets the cancel event, clears
   pending commands, stops TTS and terminates an in-flight vision model call.

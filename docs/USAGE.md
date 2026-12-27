@@ -19,9 +19,9 @@ to the Skydive-style computer-use agent, which sees the screen and operates the 
   is running; it cancels the active task (including an in-flight vision request), clears the queued commands
   and stops TTS. Typing and sending a new instruction while the agent runs interrupts the current task.
 - **⋯ Settings panel**: Voice & Modes card (Wake word + model, Auto-end VAD, Continuous listening,
-  Preview mode, TTS voice, Voice mouse/keyboard), OpenCode card (default model/effort), Game Assist card
-  (Screen help, Game mouse/keyboard, Confirm control steps, Vision model, Vision effort), Run Doctor,
-  Clear memory. Changes are saved automatically.
+  TTS voice, Voice mouse/keyboard), OpenCode card (default model/effort), Game Assist card (Screen help,
+  Game mouse/keyboard, Vision model, Vision effort), Run Doctor, Clear memory. Changes are saved
+  automatically.
 - **Wake word** default `hey jarvis`; if panel is closed it launches panel with `--start-listening`; if open
   it starts listening. Pauses while recording/TTS speaks. Toggle via settings or voice.
 - **Auto-end (VAD)**: trailing silence ~800ms stops recording; initial silence 6s aborts; max duration 20s.
@@ -31,13 +31,11 @@ to the Skydive-style computer-use agent, which sees the screen and operates the 
   (`fa_IR-amir-medium` for Persian, `en_US-lessac-medium` for English) else `spd-say`/`espeak-ng`.
   `tts.voice=auto` picks Persian for Persian text and English for English text; `fa` / `en` force a language;
   a specific Piper voice name overrides. Echo-guarded (pauses mic/wake while speaking).
-- **Preview mode**: off by default; before any side-effecting command shows a full English preview and waits
-  for approval; auto-cancels after 120s.
 
 ## Free-form computer-use agent (Skydive-style)
 
 Inspired by OpenAI **Skydive** (live screen + voice/text → model sees what's on screen and clicks/types until
-the task is done, with stop/clarification/confirmation), this assistant's default fallback is a general
+the task is done, with stop/interrupt), this assistant's default fallback is a general
 desktop agent rather than a fixed command list:
 
 ```text
@@ -53,12 +51,12 @@ your request (any language) ──► not a simple shortcut? ──► computer_
   رو باز کن», «توی تلگرام به علی پیام بده که دیر میام», «این پنجره رو ببند», `open the downloads folder and
   find the latest PDF`, etc. Built-in rules (app open/close, file, Obsidian, simple click/type, etc.) are just
   fast shortcuts; they don't restrict free-form tasks.
-- **Ask / confirmation**: the model returns `ask` when something is ambiguous, stuck, or before risky actions
-  (sending messages, deleting, paying). Your next reply (e.g. «بله» / «نه» / clarification) continues the same
-  agent session with prior actions; «نه/لغو» cancels. Pending ask expires after `agent.ask_timeout_s` (120s).
+- **No approval prompts**: commands and agent actions run immediately — no preview/confirm step and no
+  "approve?" question. The model is instructed to carry out explicit requests directly (send/delete/etc.).
+  `ask` is used only if an essential detail is genuinely missing; your reply continues the same task with
+  prior actions, and «نه/لغو» cancels. Pending ask expires after `agent.ask_timeout_s` (120s).
 - **Stop / steer**: **■ Stop** cancels immediately (also kills an in-flight OpenCode vision call); typing a new
-  command while busy requests interruption so the new instruction runs next. Preview mode gates agent tasks
-  when enabled. Every action is validated (coordinates clamped to screenshot, safe single keys, no raw shell
+  command while busy requests interruption so the new instruction runs next. Every action is validated (coordinates clamped to screenshot, safe single keys, no raw shell
   commands from the model, http/https URLs only, `.desktop` app ids only).
 - **Language**: `done`/`ask` replies are in Persian for Persian requests and English for English requests.
   Action JSON is always English.
@@ -93,8 +91,6 @@ VS Code/«وی اس کد».
 ### Mouse & keyboard (voice control)
 
 Enabled by `mouse_keyboard_voice.enabled` (default true); toggle in settings or say «کنترل صوت رو خاموش کن».
-Preview mode applies to these side-effecting actions.
-
 | Command | Action |
 | --- | --- |
 | «کلیک کن» / «راست کلیک کن» / «دابل کلیک کن» | Click at current cursor or coordinates |
@@ -128,10 +124,8 @@ Persian questions.
   (default 4, max 10) and `game.action_delay_s` (default 0.6s). Coordinates are screenshot pixels converted
   to COSMIC logical coordinates (1920×1080 → 1536×864 at 125% scale). Actions are audited (`game_control`).
   Keyboard actions are limited to a single safe key/combo-free token (no `alt+f4`-style combos from the model).
-- **Confirmation**: `game.control_confirm` defaults to **true** — control imperatives first show a preview
-  plan (“Take a screenshot … control mouse/keyboard step-by-step to: …”) and wait for approval (`yes`/`بله`;
-  deny `no`/`لغو`, 120s TTL). Disable in Settings → Game Assist or say «تایید کنترل بازی رو خاموش کن» /
-  `game control confirm off` for direct execution. Preview mode also gates control requests.
+- **No confirmation**: control imperatives execute directly (there is no preview/approval step); use
+  **■ Stop** if you change your mind.
 - **Stop / safety**: ■ Stop cancels the active loop (between steps or during an in-flight model call);
   `game.screen_help_enabled` and `game.assist_control_enabled` can be toggled in Settings or by voice
   («راهنمای بازی رو خاموش کن» / «کنترل بازی رو خاموش کن»). Screenshot is staged at
@@ -189,28 +183,14 @@ Only two models: **DeepSeek V4.1 Flash** (`deepseek`) and **Muse Ember 1.1** (`m
 | «wake word model hey_mycroft» | Switch pretrained wake model (`hey_jarvis`, `alexa`, `hey_mycroft`, `timer`, `weather`) |
 | «حالت auto end رو روشن/خاموش کن» | Toggle VAD endpointing |
 | «گوش دادن پیوسته رو روشن/خاموش کن» | Toggle continuous listening queue |
-| «حالت preview رو روشن/خاموش کن» | Toggle confirm-before-action |
 | «صدا رو روشن/خاموش کن» | Toggle TTS |
 | «صدای فارسی رو انتخاب کن» / «صدای انگلیسی» / «صدای خودکار» | Select TTS voice/language (`fa`, `en`, `auto`) |
 | «راهنمای بازی رو روشن/خاموش کن» / `screen help on/off` | Toggle Screen Help (vision) |
 | «کنترل بازی رو روشن/خاموش کن» / `game control off` | Toggle Game Assist mouse/keyboard control |
 | «عامل کامپیوتر رو روشن/خاموش کن» / `computer agent off` | Toggle the free-form computer-use agent |
-| «تایید کنترل بازی رو خاموش کن» / `game control confirm off` | Skip the extra confirmation for control requests (default on) |
 | `doctor` / «دکتر» | Run health checks and save JSON report |
-| «لغو کن» / `cancel` | Cancel pending preview, clear queue, stop TTS |
+| «لغو کن» / `cancel` | Clear queue, stop TTS/active task |
 | «صف رو پاک کن» / `clear queue` | Clear queued commands |
-
-### Preview flow
-
-1. Enable via settings or «حالت preview رو روشن کن» (Game Assist control asks for confirmation even when
-   preview mode is off, unless `game.control_confirm` is disabled).
-2. Say a command with side effects, e.g. «تلگرام رو باز کن» or a Game Assist control command.
-3. Panel shows a full English preview (`Preview: Open or focus the application Telegram ...`) and waits
-   with the amber `waits` orb.
-4. Approve: `yes`, `approve`, `confirm`, `go`, `do it`, `ok`, «بله», «تایید», «انجام بده», «باشه».
-   Deny: `no`, `cancel`, `stop`, `abort`, «نه», «لغو», «نکن».
-5. If nothing is approved within 120 seconds, the preview expires/cancels automatically.
-6. Read-only commands (`doctor`, brain/settings status, chat, cancel) bypass preview.
 
 ## Keyboard controls inside panel
 
