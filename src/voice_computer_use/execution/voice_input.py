@@ -135,6 +135,40 @@ def move_relative(direction: str, distance: float = 120.0) -> dict:
         return {"ok": False, "error_code": "MOUSE_MOVE_FAILED", "detail": str(e)[:200]}
 
 
+async def _drag_async(x1: float, y1: float, x2: float, y2: float,
+                      button: str = "left", duration: float = 0.4) -> dict:
+    p, sx, sy, lw, lh, pw, ph = await _portal_geometry()
+    lx1 = max(0.0, min(float(lw) - 1, float(x1)))
+    ly1 = max(0.0, min(float(lh) - 1, float(y1)))
+    lx2 = max(0.0, min(float(lw) - 1, float(x2)))
+    ly2 = max(0.0, min(float(lh) - 1, float(y2)))
+    mouse = get_mouse()
+    await p.move_abs(lx1 * sx, ly1 * sy)
+    await asyncio.sleep(0.05)
+    mouse.button_down(button)
+    try:
+        dur = max(0.12, min(3.0, float(duration or 0.4)))
+        steps = max(4, min(30, int(dur / 0.03)))
+        for i in range(1, steps + 1):
+            t = i / steps
+            px = (lx1 + (lx2 - lx1) * t) * sx
+            py = (ly1 + (ly2 - ly1) * t) * sy
+            await p.move_abs(px, py)
+            await asyncio.sleep(dur / steps)
+    finally:
+        mouse.button_up(button)
+    return {"ok": True, "action": "drag", "x1": lx1, "y1": ly1,
+            "x2": lx2, "y2": ly2, "button": button}
+
+
+def drag(x1: float, y1: float, x2: float, y2: float,
+         button: str = "left", duration: float = 0.4) -> dict:
+    try:
+        return asyncio.run(_drag_async(x1, y1, x2, y2, button, duration))
+    except Exception as e:
+        return {"ok": False, "error_code": "MOUSE_DRAG_FAILED", "detail": str(e)[:200]}
+
+
 async def _type_async(text: str) -> dict:
     p, *_ = await _portal_geometry()
     await p.type_unicode(text)

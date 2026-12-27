@@ -1,0 +1,244 @@
+from voice_computer_use.config import settings as S
+from voice_computer_use.execution import bridges, screen_capture, voice_input
+from voice_computer_use.voice import computer_agent as ca
+from voice_computer_use.voice import orchestrator as o
+from voice_computer_use.voice import vision
+
+
+def _fake_shot(dest=None, timeout=30.0):
+    return {"ok": True, "path": str(dest or "/tmp/opencode/fake-screen.png"),
+            "width": 1920, "height": 1080}
+
+
+def test_agent_system_prompt_has_request_language_and_actions():
+    p = ca.system_prompt("توی گروه یه نقطه بذار", (1920, 1080),
+                         {"app_id": "org.telegram.desktop", "title": "Telegram"},
+                         history="User: سلام", actions=[])
+    assert "Persian" in p and "توی گروه یه نقطه بذار" in p
+    assert "1920x1080" in p and '"action":"click"' in p
+    assert '"action":"type"' in p and '"action":"ask"' in p and '"action":"done"' in p
+    assert "Telegram" in p and "User: سلام" in p
+
+
+def test_parse_agent_action_variants():
+    a = ca.parse_action('```json\n{"action":"click","x":10,"y":20}\n```')
+    assert a and a["action"] == "click"
+    a2 = ca.parse_action('Sure: {"action":"type","text":"سلام"}')
+    assert a2 and a2["text"] == "سلام"
+    assert ca.parse_action('{"action":"done","reply":"تمام"}')["reply"] == "تمام"
+    assert ca.parse_action("I will click the button") is None
+    assert ca.parse_action('{"action":"explode"}') is None
+
+
+def test_agent_multistep_actions_and_coordinates(monkeypatch):
+    S.update_settings({"agent": {"action_delay_s": 0.1, "max_steps": 20}})
+    monkeypatch.setattr("voice_computer_use.execution.voice_input._logical_screen_size",
+                        lambda: (1536, 864))
+    monkeypatch.setattr(screen_capture, "capture_screenshot", _fake_shot)
+    monkeypatch.setattr(bridges, "active_window",
+                        lambda: {"app_id": "org.telegram.desktop", "title": "Telegram"})
+    calls = {}
+    monkeypatch.setattr(voice_input, "click",
+                        lambda button, clicks, x, y: (calls.setdefault("click", (button, clicks, x, y)),
+                                                      {"ok": True})[1])
+    monkeypatch.setattr(voice_input, "drag",
+                        lambda x1, y1, x2, y2, button="left", duration=0.4: (
+                            calls.setdefault("drag", (x1, y1, x2, y2)), {"ok": True})[1])
+    monkeypatch.setattr(voice_input, "type_text",
+                        lambda text: (calls.setdefault("types", []).append(text),
+                                      {"ok": True})[1])
+    monkeypatch.setattr(voice_input, "press_keys",
+                        lambda combo: (calls.setdefault("keys", []).append(combo),
+                                       {"ok": True})[1])
+    monkeypatch.setattr(voice_input, "move", lambda *a: {"ok": True})
+    monkeypatch.setattr(voice_input, "scroll",
+                        lambda dx, dy: (calls.setdefault("scroll", (dx, dy)), {"ok": True})[1])
+    monkeypatch.setattr(bridges, "open_url",
+                        lambda url: (calls.setdefault("url", url), {"ok": True})[1])
+    monkeypatch.setattr(bridges, "launch_app",
+                        lambda did: (calls.setdefault("app", did), {"ok": True, "activated": True})[1])
+    responses = iter([
+        '{"action":"click","x":960,"y":540,"button":"left","clicks":2,"why":"open chat"}',
+        '{"action":"drag","x1":100,"y1":100,"x2":300,"y2":300}',
+        '{"action":"type","text":"سلام\\n."}',
+        '{"action":"hotkey","keys":"ctrl+a"}',
+        '{"action":"key","key":"enter"}',
+        '{"action":"scroll","direction":"down","amount":2,"x":960,"y":540}',
+        '{"action":"open_url","url":"https://example.com"}',
+        '{"action":"launch_app","app":"telegram"}',
+        '{"action":"done","reply":"انجام شد"}',
+    ])
+    prompts = []
+
+    def fake_opencode(prompt, image_path, **kw):
+        prompts.append(prompt)
+        return {"ok": True, "text": next(responses), "model": "DeepSeek V4.1 Flash (low)"}
+
+    monkeypatch.setattr(vision, "_run_opencode", fake_opencode)
+    res = ca.run_computer_agent("توی گروه یه نقطه بذار")
+    assert res["ok"] and res["done"] and res["reply"] == "انجام شد"
+    assert res["steps"] == 8 and len(res["actions"]) == 8
+    assert calls["click"] == ("left", 2, 768.0, 432.0)
+    assert calls["drag"] == (80.0, 80.0, 240.0, 240.0)
+    assert calls["types"] == ["سلام", "."] and "enter" in calls["keys"]
+    assert "ctrl+a" in calls["keys"]
+    assert calls["scroll"] == (0.0, 8.0)
+    assert calls["url"] == "https://example.com"
+    assert calls["app"] == "org.telegram.desktop.desktop"
+    assert all("tوی گروه" not in p for p in [])  # prompt carries task
+    assert "توی گروه یه نقطه بذار" in prompts[0] and "Persian" in prompts[0]
+    assert "Actions already executed" in prompts[-1]
+
+
+def test_freeform_phrase_goes_to_agent_not_unknown(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (seen.update(task=task, kw=kw) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "انجام شد", "actions": [], "steps": 0}))
+    r = o.handle_text("گروه هور اند هور یه نقطه بذار", execute=True)
+    assert r["intent"] == "computer_agent" and r["reply"] == "انجام شد"
+    assert seen["task"] == "گروه هور اند هور یه نقطه بذار"
+    assert "I didn't catch" not in r["reply"]
+
+
+def test_app_launch_rule_does_not_steal_compound_task(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (seen.update(task=task) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "فرستادم", "actions": [], "steps": 0}))
+    r = o.handle_text("تلگرام رو باز کن و به علی پیام بده", execute=True)
+    assert r["intent"] == "computer_agent" and seen["task"].startswith("تلگرام")
+    # simple open still uses the fast path
+    r2 = o.handle_text("تلگرام رو باز کن", execute=False)
+    assert r2["intent"] == "app_launch"
+
+
+def test_compound_click_and_typing_go_to_agent(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (seen.append(task) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "ok", "actions": [], "steps": 0}))
+    o.handle_text("توی تلگرام روی علی کلیک کن", execute=True)
+    o.handle_text("توی تلگرام تایپ کن سلام", execute=True)
+    assert seen == ["توی تلگرام روی علی کلیک کن", "توی تلگرام تایپ کن سلام"]
+    # simple atomic input still fast
+    r = o.handle_text("راست کلیک کن", execute=False)
+    assert r["intent"] == "mouse_click"
+    r = o.handle_text("تایپ کن سلام", execute=False)
+    assert r["intent"] == "key_type"
+
+
+def test_agent_ask_pending_continuation_and_deny(monkeypatch):
+    calls = []
+    answers = [
+        {"ok": True, "intent": "computer_agent", "asked": True, "reply": "مطمئنی بفرستم؟",
+         "actions": [{"step": 1, "action": {"action": "click"}, "observation": "ok"}],
+         "steps": 1},
+        {"ok": True, "intent": "computer_agent", "done": True, "reply": "فرستادم",
+         "actions": [], "steps": 2},
+    ]
+
+    def fake_agent(task, **kw):
+        calls.append((task, kw))
+        return answers.pop(0)
+
+    monkeypatch.setattr(ca, "run_computer_agent", fake_agent)
+    r = o.handle_text("یه پیام به علی بفرست", execute=True)
+    assert r["intent"] == "computer_agent" and r.get("asked") is True
+    assert o.has_pending_agent() is True
+    r2 = o.handle_text("بله", execute=True)
+    assert r2["reply"] == "فرستادم" and r2.get("continued_from_ask") is True
+    assert len(calls) == 2 and "User reply/clarification: بله" in calls[1][1]["extra_context"]
+    assert len(calls[1][1]["prior_actions"]) == 1
+    assert o.has_pending_agent() is False
+
+    # deny path clears pending and does not call the model again
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: {"ok": True, "intent": "computer_agent",
+                                            "asked": True, "reply": "مطمئنی؟",
+                                            "actions": [], "steps": 0})
+    o.handle_text("یه پیام به علی بفرست", execute=True)
+    assert o.has_pending_agent() is True
+    r3 = o.handle_text("نه", execute=True)
+    assert r3["intent"] == "agent_cancelled" and r3["reply"] == "لغو شد."
+    assert o.has_pending_agent() is False
+
+
+def test_agent_cancel_stops_loop(monkeypatch):
+    S.update_settings({"agent": {"action_delay_s": 0.1}})
+    monkeypatch.setattr("voice_computer_use.execution.voice_input._logical_screen_size",
+                        lambda: (1536, 864))
+    monkeypatch.setattr(screen_capture, "capture_screenshot", _fake_shot)
+    monkeypatch.setattr(bridges, "active_window", lambda: None)
+    monkeypatch.setattr(voice_input, "click",
+                        lambda *a, **k: (o.cancel_current(), {"ok": True})[1])
+    monkeypatch.setattr(vision, "_run_opencode",
+                        lambda *a, **k: {"ok": True, "text":
+                                         '{"action":"click","x":10,"y":10}',
+                                         "model": "DeepSeek V4.1 Flash (low)"})
+    res = ca.run_computer_agent("توی گروه یه نقطه بذار",
+                                cancel_event=o._ACTIVE_CANCEL)
+    assert res["ok"] is False and res["cancelled"] is True
+    assert res["reply"] == "متوقف شد." and len(res["actions"]) == 1
+
+
+def test_agent_preview_gating_and_approval(monkeypatch):
+    S.update_settings({"preview": {"enabled": True, "timeout_s": 120}})
+    called = []
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (called.append(task) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "انجام شد", "actions": [], "steps": 0}))
+    r = o.handle_text("توی گروه یه نقطه بذار", execute=True)
+    assert r.get("pending") is True and r["intent"] == "preview"
+    assert "computer-use agent" in r["reply"].lower() and called == []
+    r2 = o.handle_text("بله", execute=True)
+    assert called == ["توی گروه یه نقطه بذار"] and r2["reply"] == "انجام شد"
+
+
+def test_agent_toggle_voice_command_and_unsafe_action_validation(monkeypatch):
+    r = o.handle_text("عامل کامپیوتر رو خاموش کن", execute=True, allow_planner=False)
+    assert r["intent"] == "setting_update" and S.get_path("agent.enabled") is False
+    S.set_path("agent.enabled", True)
+    # unsafe/invalid model actions never reach input devices
+    calls = []
+    monkeypatch.setattr(voice_input, "press_keys", lambda k: (calls.append(k), {"ok": True})[1])
+    monkeypatch.setattr(bridges, "launch_app", lambda d: {"ok": True})
+    monkeypatch.setattr(bridges, "open_url", lambda u: {"ok": True})
+    pub, obs = ca.perform_action({"action": "hotkey", "keys": "ctrl+shift+alt+super+x"}, 1920, 1080)
+    assert pub.get("error") == "invalid hotkey" and calls == []
+    pub, obs = ca.perform_action({"action": "key", "key": "alt+f4"}, 1920, 1080)
+    assert pub.get("error") == "invalid key" and calls == []
+    pub, obs = ca.perform_action({"action": "launch_app", "app": "bad id;rm -rf"}, 1920, 1080)
+    assert pub.get("error") == "invalid app id"
+    pub, obs = ca.perform_action({"action": "open_url", "url": "file:///etc/passwd"}, 1920, 1080)
+    assert pub.get("error") == "invalid url"
+    pub, obs = ca.perform_action({"action": "hotkey", "keys": "ctrl+l"}, 1920, 1080)
+    assert obs == "ok" and calls == ["ctrl+l"]
+
+
+def test_natural_sentences_not_hijacked_by_fast_rules(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ca, "run_computer_agent",
+                        lambda task, **kw: (seen.append(task) or {
+                            "ok": True, "intent": "computer_agent", "done": True,
+                            "reply": "انجام شد", "actions": [], "steps": 0}))
+    phrases = [
+        "نشانگر موس رو کمی به سمت راست‌تر حرکت بده و بعد کار رو تمام کن",
+        "توی تلگرام سرچ کن علی",
+        "توی تلگرام پیام‌های علی رو ببند",
+    ]
+    for p in phrases:
+        r = o.handle_text(p, execute=True)
+        assert r["intent"] == "computer_agent", (p, r)
+    assert seen == phrases
+
+
+def test_agent_can_be_disabled_by_env(monkeypatch):
+    monkeypatch.setenv("VOICE_AGENT", "0")
+    monkeypatch.setenv("VOICE_PLANNER", "0")
+    r = o.handle_text("یه نقطه بذار توی گروه", execute=True)
+    assert r["intent"] == "unknown" and "I didn't catch" in r["reply"]

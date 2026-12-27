@@ -17,6 +17,9 @@ def _isolate_assistant_state(tmp_path, monkeypatch):
         from voice_computer_use.voice import orchestrator as o
         o._PENDING_PREVIEW = None
         o._PENDING_OVERRIDE = None
+        o._PENDING_AGENT = None
+        o._ACTIVE_TASK_KIND = None
+        o._ACTIVE_CANCEL.clear()
         o.clear_pending_preview()
     except Exception:
         pass

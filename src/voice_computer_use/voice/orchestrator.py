@@ -79,16 +79,62 @@ _PENDING_PREVIEW: dict | None = None
 _PENDING_OVERRIDE: dict | None = None
 _OVERRIDE_LOCK = threading.RLock()
 _ACTIVE_CANCEL = threading.Event()
+_ACTIVE_TASK_KIND: str | None = None
+_PENDING_AGENT: dict | None = None
+_AGENT_LOCK = threading.RLock()
 
 
 def cancel_current() -> bool:
-    """Ask the active long-running task (e.g. Game Assist control loop) to stop."""
+    """Ask the active long-running task (computer-use agent / Game Assist) to stop."""
     _ACTIVE_CANCEL.set()
     return True
 
 
 def clear_cancel() -> None:
     _ACTIVE_CANCEL.clear()
+
+
+def interrupt_current() -> bool:
+    """Interrupt only a long-running agent/game task (new user input takes priority)."""
+    if _ACTIVE_TASK_KIND in ("agent", "game"):
+        _ACTIVE_CANCEL.set()
+        return True
+    return False
+
+
+def has_pending_agent() -> bool:
+    with _AGENT_LOCK:
+        if not _PENDING_AGENT:
+            return False
+        if time.time() > _PENDING_AGENT.get("expires", 0):
+            return False
+        return True
+
+
+def clear_pending_agent() -> None:
+    global _PENDING_AGENT
+    with _AGENT_LOCK:
+        _PENDING_AGENT = None
+
+
+def get_pending_agent() -> dict | None:
+    with _AGENT_LOCK:
+        return copy.deepcopy(_PENDING_AGENT) if _PENDING_AGENT else None
+
+
+def _set_pending_agent(task: str, extra_context: str, actions: list,
+                       model_override: dict | None) -> None:
+    global _PENDING_AGENT
+    try:
+        ttl = float(settings_mod.get_path("agent.ask_timeout_s", 120) or 120)
+    except Exception:
+        ttl = 120.0
+    with _AGENT_LOCK:
+        _PENDING_AGENT = {
+            "task": task, "extra_context": extra_context,
+            "actions": list(actions or []), "model_override": model_override,
+            "expires": time.time() + max(10.0, ttl),
+        }
 
 APPROVE_TOKENS = {"yes", "y", "approve", "approved", "confirm", "confirmed", "go", "do it",
                   "proceed", "ok", "okay", "sure", "yes please", "بله", "آره", "اره",
@@ -247,6 +293,9 @@ def _summarize_preview(dry: dict, raw: str) -> str:
         return f"Take a screenshot and answer using the vision model: “{dry.get('question', raw)}”."
     if intent == "move_panel":
         return f"Move the floating panel to {dry.get('where', 'center')}."
+    if intent == "computer_agent":
+        return ("Let the computer-use agent take screenshots and control the mouse/keyboard to do: "
+                f"“{dry.get('question', raw)}”")
     summary = dry.get("text") or raw
     return f"Execute command (intent={intent}): {str(summary)[:400]}"
 
@@ -380,11 +429,15 @@ def _looks_imperative(text: str) -> bool:
     low = (text or "").lower()
     markers = (
         " کن", "کن ", "بزن", "بساز", "باز کن", "ببند", "برو ", "شروع", "حذف",
-        "پاک ", "پاک‌", "rm ", "kill", "run ", "open ", "close ", "click",
-        "type ", "scroll", "set ", "delete", "remove", "execute", "launch",
+        "پاک ", "پاک‌", "بذار", "بگذار", "بفرست", "بنویس", "بخوان", "ببین", "بگیر",
+        "بده", "بکش", "ببر", "بیار", "بازش", "ببندش", "بنداز", "بگرد", "پخش",
+        "rm ", "kill", "run ", "open ", "close ", "click", "type ", "scroll",
+        "set ", "delete", "remove", "execute", "launch", "send", "message",
+        "put ", "add ", "play ", "post ", "reply", "forward", "download", "upload",
         "turn ", "enable", "disable", "toggle", "make ", "create ", "write ",
     )
-    if low.strip().startswith(("بساز", "باز", "ببند", "برو", "پاک", "حذف", "run", "open", "close")):
+    if low.strip().startswith(("بساز", "باز", "ببند", "برو", "پاک", "حذف", "بذار",
+                               "بفرست", "بنویس", "run", "open", "close", "send", "put")):
         return True
     return any(m in low for m in markers)
 
@@ -500,6 +553,7 @@ def _parse_settings_command(text: str) -> dict | None:
         ("preview.enabled", "Preview mode", ("preview", "پیش‌نمایش", "پیش نمایش", "پیشنمایش")),
         ("tts.enabled", "TTS voice", ("tts", "text to speech", "text-to-speech", "voice output", "صدا", "گفتار", "حرف بزن")),
         ("mouse_keyboard_voice.enabled", "Voice mouse/keyboard", ("mouse keyboard", "voice input", "موس و کیبورد", "کنترل صوت")),
+        ("agent.enabled", "Computer-use agent", ("computer agent", "computer-use", "computer use", "skydive", "عامل کامپیوتر", "ایجنٹ", "ایجنت")),
         ("game.screen_help_enabled", "Screen help", ("screen help", "game help", "vision help", "راهنمای بازی", "راهنمای صفحه", "اسکرین هلپ")),
         ("game.assist_control_enabled", "Game mouse/keyboard", ("game control", "game mouse", "کنترل بازی", "کنترل موس در بازی")),
         ("game.control_confirm", "Game control confirmation", ("control confirm", "game confirm", "تایید کنترل بازی", "تأیید کنترل بازی")),
@@ -605,9 +659,12 @@ def _parse_window_plan(text: str) -> dict | None:
                                       "تقسیم کن", "اسپلیت", "split", "side by side",
                                       "کنار هم", "کنارهم"))
 
-    side_ctx = bool(mentions) or any(k in low for k in (
-        "پنجره", "صفحه", "این", "بذار", "ببر", "بنداز", "نصف", "دو نیم", "split",
-        "اسپلیت", "اسنپ", "snap", "سمت", "چپ", "راست"))
+    window_ctx = bool(mentions) or any(k in low for k in (
+        "پنجره", "صفحه", "ویندوز", "window", "screen", "دسکتاپ", "desktop", "برنامه"))
+    side_verb = split_kw or any(k in low for k in (
+        "بذار", "بگذار", "ببر", "بنداز", "بفرست", "کنار", "اسنپ", "snap",
+        "tile", "move", "put", "place", "side by side"))
+    side_ctx = window_ctx and side_verb
     if (split_kw or has_left or has_right) and side_ctx:
         if mentions:
             if len(mentions) >= 2:
@@ -1117,6 +1174,45 @@ def _model_note(override: dict | None) -> str:
         return ""
 
 
+def _execute_computer_agent(task: str, on_progress=None,
+                            model_override: dict | None = None, *,
+                            extra_context: str = "",
+                            prior_actions: list | None = None) -> dict:
+    global _ACTIVE_TASK_KIND
+    from voice_computer_use.voice import computer_agent
+
+    def _progress(phase: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(phase)
+            except Exception:
+                pass
+
+    cancel = _ACTIVE_CANCEL
+    cancel.clear()
+    prev_kind = _ACTIVE_TASK_KIND
+    _ACTIVE_TASK_KIND = "agent"
+    try:
+        res = computer_agent.run_computer_agent(
+            task, progress=_progress, model_override=model_override,
+            cancel_event=cancel, extra_context=extra_context,
+            prior_actions=prior_actions)
+    finally:
+        _ACTIVE_TASK_KIND = prev_kind
+    if res.get("asked") or res.get("error_code") == "AGENT_MAX_STEPS":
+        _set_pending_agent(task, extra_context, res.get("actions") or [], model_override)
+    else:
+        clear_pending_agent()
+    return res
+
+
+def _should_use_computer_agent(text: str) -> bool:
+    clean = _clean_token(text)
+    if clean in APPROVE_TOKENS or clean in DENY_TOKENS:
+        return False
+    return not (_looks_conversational(text) and not _looks_imperative(text))
+
+
 # ---------------------------------------------------------------- core handler
 def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True,
                  on_progress=None, bypass_preview: bool = False,
@@ -1226,7 +1322,7 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
                 "reply": R("settings_updated", what="default OpenCode " + ", ".join(parts))}
 
     # consume pending temporary override from previous message
-    global _PENDING_OVERRIDE
+    global _PENDING_OVERRIDE, _ACTIVE_TASK_KIND
     if model_override is None:
         with _OVERRIDE_LOCK:
             if _PENDING_OVERRIDE is not None:
@@ -1253,10 +1349,29 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
             return {"ok": True, "intent": "game_control" if control else "screen_help",
                     "question": sp["question"], "control": control, "dry_run": True,
                     "read_only": not control, "reply": ""}
-        return _run_screen_help(sp["question"], control, _progress)
+        prev_kind = _ACTIVE_TASK_KIND
+        _ACTIVE_TASK_KIND = "game" if control else None
+        try:
+            return _run_screen_help(sp["question"], control, _progress)
+        finally:
+            _ACTIVE_TASK_KIND = prev_kind
 
     # ---- 0d) direct voice mouse/keyboard commands ----
     input_plan = _parse_input_plan(text)
+    if input_plan and _parse_screen_request(text) is None:
+        # Simple atomic input commands stay fast; compound UI tasks (e.g. "click on X in Telegram")
+        # are handed to the general computer-use agent instead of blindly clicking at the cursor.
+        if input_plan.get("intent") == "mouse_click" and input_plan.get("x") is None:
+            residual = re.sub(
+                r"(راست|چپ|دابل|دو\s*بار|دوبار|کلیک|کن|بزن|روی|موس|mouse|click|double|right|left|middle|center|وسط|مرکز)\s*",
+                " ", text, flags=re.I).strip(" .،,؟?!")
+            if residual:
+                input_plan = None
+        elif input_plan.get("intent") in ("key_type", "key_press", "key_combo") and any(
+                k in text or k in low for k in (
+                    "تلگرام", "telegram", "بریو", "brave", "ابسیدین", "obsidian",
+                    "اوپن کد", "opencode", "وی اس کد", "vscode", "توی ", "داخل ")):
+            input_plan = None
     if input_plan:
         enabled = settings_mod.get_path("mouse_keyboard_voice.enabled", True)
         if not enabled:
@@ -1292,21 +1407,30 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
             return {"ok": True, "intent": "set_brain", "backend": want, "model": r.get("model"),
                     "reply": f"Switched brain to {label}."}
 
-    # ---- 2) Telegram search ----
+    # ---- 2) Telegram search (only the specific "search chat X for word Y" command) ----
     if ("تلگرام" in text or "telegram" in low) and ("دنبال" in text or "سرچ" in text or "بگرد" in text):
-        chat = _extract([r"پی\s*وی\s+(\S+)", r"چت\s+(\S+)", r"پیوی\s+(\S+)"], text, "؟")
+        chat = _extract([r"پی\s*وی\s+(\S+)", r"چت\s+(\S+)", r"پیوی\s+(\S+)"], text, "")
         word = _extract([r"کلمه\s+(\S+)", r"دنبال\s+(\S+)\s+بگرد"], text, "")
-        if not execute:
-            return {"ok": True, "intent": "telegram_search", "chat": chat, "word": word,
-                    "dry_run": True, "text": text}
-        _progress("acting")
-        r = asyncio.run(telegram_search(chat, word))
-        reply = (f"Telegram search in “{chat}” for “{word}”: found {len(r.get('hits', []))} matches."
-                 if r.get("ok") else f"Telegram search failed: {r.get('error_code')}")
-        return {"ok": r.get("ok", False), "intent": "telegram_search", "result": r, "reply": reply}
+        if not (chat and word):
+            chat = word = ""
+        if chat and word:
+            if not execute:
+                return {"ok": True, "intent": "telegram_search", "chat": chat, "word": word,
+                        "dry_run": True, "text": text}
+            _progress("acting")
+            r = asyncio.run(telegram_search(chat, word))
+            reply = (f"Telegram search in “{chat}” for “{word}”: found {len(r.get('hits', []))} matches."
+                     if r.get("ok") else f"Telegram search failed: {r.get('error_code')}")
+            return {"ok": r.get("ok", False), "intent": "telegram_search", "result": r, "reply": reply}
 
-    # ---- 3) Web search ----
-    if any(k in text for k in ("سرچ", "جستجو", "جست و جو", "بگرد")):
+    # ---- 3) Web search (skip when the request targets another app/UI; let the agent handle it) ----
+    _web_word = any(k in text for k in ("سرچ", "جستجو", "جست و جو", "بگرد"))
+    _other_ui = any(k in low for k in (
+        "تلگرام", "telegram", "واتساپ", "whatsapp", "پیام", "چت", "گروه", "کانال",
+        "فایل", "پوشه", "دسکتاپ", "برنامه", "پنجره", "تلویزیون", "بازی", "ایمیل", "mail"))
+    _explicit_web = any(k in low for k in (
+        "بریو", "brave", "گوگل", "google", "مرورگر", "browser", "وب", "اینترنت", "web", "google"))
+    if _web_word and (_explicit_web or not _other_ui):
         query = _extract_search_query(text)
         url = f"https://search.brave.com/search?q={quote(query)}" if query else "https://search.brave.com"
         if not execute:
@@ -1486,8 +1610,13 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
                 reply = R("split_failed", code=err)
             return {"ok": ok, "intent": "window_split", "left": rl, "right": rr, "reply": reply}
 
-    # ---- 8) Close app/window ----
-    if any(k in low for k in ("ببند", "بستن", "بسته کن", "close", "quit")):
+    # ---- 8) Close app/window (only simple "close <app>" commands) ----
+    _close_task_words = any(k in low or k in text for k in (
+        "پیام", "بفرست", "بنویس", "تایپ", "بذار", "بگذار", "بساز", "کلیک", "سرچ",
+        "جستجو", "بگرد", "ببین", "بخوان", "بگیر", "بده", "بزن", "ببر", "بکش",
+        "پیام", "send", "message", "write", "type", "click", "search", "put ", "add ",
+        "post", "reply", "play ", "submit"))
+    if any(k in low for k in ("ببند", "بستن", "بسته کن", "close", "quit")) and not _close_task_words:
         for key, did in APP_DESKTOP.items():
             if key in low or key in text:
                 if not execute:
@@ -1505,21 +1634,48 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
                     reply = R("close_failed", key=nm, code=r.get("error_code"))
                 return {**r, "intent": "app_close", "key": key, "reply": reply}
 
-    # ---- 9) Open/focus app ----
-    for key, did in APP_DESKTOP.items():
-        if key in low or key in text:
-            if not execute:
-                return {"ok": True, "intent": "app_launch", "desktop_id": did, "key": key, "dry_run": True}
-            _progress("acting")
-            r = bridges.launch_app(did)
-            nm = _app_name(key, did)
-            if r.get("ok"):
-                reply = R("activated", key=nm) if r.get("activated") else R("launched", key=nm)
-            else:
-                reply = R("open_failed", key=nm, code=r.get("error_code"))
-            return {**r, "intent": "app_launch", "key": key, "reply": reply}
+    # ---- 9) Open/focus app (only for a simple "open/focus this app" command) ----
+    _open_words = any(k in low for k in (
+        "باز کن", "بازش کن", "باز کنم", "بازش", "بیار", "بیارش", "فعال کن",
+        "برو توی", "برو به", "بریم", "برید", "بفرست جلو", "focus", "open",
+        "launch", "switch to", "bring up"))
+    _task_words = any(k in low or k in text for k in (
+        "پیام", "بفرست", "بنویس", "تایپ", "بذار", "بگذار", "بساز", "کلیک", "سرچ",
+        "جستجو", "جست و جو", "پاک", "حذف", "بگرد", "ببین", "بخوان", "بگیر", "بده",
+        "بزن", "ببر", "بکش", "پخش", "send", "message", "write", "type", "click",
+        "search", "delete", "remove", "put ", "add ", "post", "comment", "reply",
+        "play ", "pause", "download", "upload", "fill", "submit"))
+    if _open_words and not _task_words:
+        for key, did in APP_DESKTOP.items():
+            if key in low or key in text:
+                if not execute:
+                    return {"ok": True, "intent": "app_launch", "desktop_id": did, "key": key, "dry_run": True}
+                _progress("acting")
+                r = bridges.launch_app(did)
+                nm = _app_name(key, did)
+                if r.get("ok"):
+                    reply = R("activated", key=nm) if r.get("activated") else R("launched", key=nm)
+                else:
+                    reply = R("open_failed", key=nm, code=r.get("error_code"))
+                return {**r, "intent": "app_launch", "key": key, "reply": reply}
 
-    # ---- 10) Planner fallback ----
+    # ---- 10) General computer-use agent (Skydive-style free-form fallback) ----
+    agent_enabled = bool(settings_mod.get_path("agent.enabled", True)) and os.environ.get("VOICE_AGENT", "1") != "0"
+    if (agent_enabled and allow_planner and _should_use_computer_agent(text)
+            and os.environ.get("VOICE_PLANNER", "1") != "0"):
+        if not execute:
+            if allow_dry_planner:
+                return {"ok": True, "intent": "computer_agent", "question": text,
+                        "dry_run": True, "read_only": False, "reply": ""}
+        else:
+            res = _execute_computer_agent(
+                text, on_progress=_progress if execute else None,
+                model_override=model_override)
+            if model_override and res.get("intent") == "computer_agent":
+                res["reply"] = (res.get("reply") or "") + _model_note(model_override)
+            return res
+
+    # ---- 10b) Structured planner fallback (when agent is disabled/unavailable) ----
     if allow_planner and (execute or allow_dry_planner) and os.environ.get("VOICE_PLANNER", "1") != "0":
         try:
             from voice_computer_use.voice.planner import plan_command
@@ -1606,6 +1762,32 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
             if execute:
                 mem.record_exchange(raw_text, res["reply"])
             return res
+
+    # 1b) Pending computer-use agent clarification/confirmation/max-steps continuation
+    if execute and not bypass_preview and has_pending_agent():
+        pend = get_pending_agent() or {}
+        clear_pending_agent()
+        decision = approval_decision(raw_text)
+        if decision == "deny":
+            reply = ("لغو شد." if any(k in raw_text for k in ("لغو", "نه", "خیر", "نکن", "بی‌خیال", "بیخیال"))
+                     else "Cancelled.")
+            res = {"ok": True, "intent": "agent_cancelled", "read_only": True, "reply": reply}
+            mem.record_exchange(normalized, reply)
+            return res
+        extra = pend.get("extra_context") or ""
+        extra = (extra + "\n" if extra else "") + f"User reply/clarification: {raw_text}"
+        res = _execute_computer_agent(
+            pend.get("task") or normalized, on_progress=on_progress,
+            model_override=pend.get("model_override"),
+            extra_context=extra, prior_actions=pend.get("actions") or [])
+        if pend.get("model_override") and res.get("intent") == "computer_agent":
+            res["reply"] = (res.get("reply") or "") + _model_note(pend.get("model_override"))
+        res["continued_from_ask"] = True
+        mem.record_exchange(normalized, res.get("reply") or "")
+        return res
+    elif not execute and _PENDING_AGENT:
+        # keep pending wait untouched for dry-run previews
+        pass
 
     # 2) Model default / temporary override parsing before preview classification
     model_override = None

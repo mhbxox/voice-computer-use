@@ -2033,6 +2033,13 @@ class FloatingBox:
     def _submit(self, text: str) -> None:
         if not text:
             return
+        if self.busy:
+            try:
+                from voice_computer_use.voice import orchestrator as _orch
+                if _orch.interrupt_current():
+                    self._set_status("Interrupting agent…")
+            except Exception:
+                pass
         if not self._cmd_queue.submit({"text": text}):
             self._show_reply("Command queue is full.")
             self._set_status("Queue full")
@@ -2050,6 +2057,9 @@ class FloatingBox:
         def _progress(phase: str):
             if phase in (ORB_THINKING, ORB_ACTING):
                 GLib.idle_add(lambda p=phase: (self._set_orb_state(p), False)[1])
+            elif isinstance(phase, str) and phase:
+                GLib.idle_add(lambda p=phase: (
+                    self.status.set_text(_bidi_label_text(p[:34])), False)[1])
 
         res: dict = {}
         try:
