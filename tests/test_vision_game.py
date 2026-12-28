@@ -215,3 +215,15 @@ def test_compound_screenshot_phrase_with_baad_routes_to_agent(monkeypatch):
          "بعد برو تو فولدری که screenshot رو گذاشتیم و بازش کن رو صفحه")
     r = o.handle_text(q, execute=True)
     assert r["intent"] == "computer_agent" and seen == [q]
+
+
+def test_build_opencode_cmd_sets_session_title():
+    resolved = {"model_id": "opencode-go/deepseek-v4.1-flash", "effort": "low"}
+    cmd = vision.build_opencode_cmd("/usr/bin/opencode", resolved, "/tmp/s.png",
+                                    "hello", session_id="ses_vcu_x", title="دستیار صوتی")
+    assert "--session" in cmd and cmd[cmd.index("--session") + 1] == "ses_vcu_x"
+    assert "--title" in cmd and cmd[cmd.index("--title") + 1] == "دستیار صوتی"
+    assert cmd[-3:] == ["--file", "/tmp/s.png", "hello"]
+    # title is only attached when a session is provided
+    cmd2 = vision.build_opencode_cmd("/usr/bin/opencode", resolved, "/tmp/s.png", "hello")
+    assert "--title" not in cmd2 and "--session" not in cmd2

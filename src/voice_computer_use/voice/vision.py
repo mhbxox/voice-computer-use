@@ -182,18 +182,28 @@ def _stop_process(proc: subprocess.Popen) -> None:
             pass
 
 
-def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
-                  timeout: float = 120.0, cancel_event=None,
-                  session_id: str | None = None) -> dict:
-    exe = shutil.which("opencode")
-    if not exe:
-        return {"ok": False, "error_code": "OPENCODE_NOT_FOUND"}
-    resolved = model_policy.resolve_task_model(model, effort, prompt)
+def build_opencode_cmd(exe: str, resolved: dict, image_path: str | Path,
+                       prompt: str, session_id: str | None = None,
+                       title: str | None = None) -> list[str]:
     cmd = [exe, "run", "--format", "json", "--model",
            f"{resolved['model_id']}#{resolved['effort']}"]
     if session_id:
         cmd += ["--session", str(session_id)]
+        if title:
+            cmd += ["--title", str(title)]
     cmd += ["--file", str(image_path), prompt]
+    return cmd
+
+
+def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
+                  timeout: float = 120.0, cancel_event=None,
+                  session_id: str | None = None, title: str | None = None) -> dict:
+    exe = shutil.which("opencode")
+    if not exe:
+        return {"ok": False, "error_code": "OPENCODE_NOT_FOUND"}
+    resolved = model_policy.resolve_task_model(model, effort, prompt)
+    cmd = build_opencode_cmd(exe, resolved, image_path, prompt,
+                             session_id=session_id, title=title)
     out = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     err = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     try:
@@ -264,7 +274,8 @@ def analyze_screen(question: str, image_path: str | Path, *, mode: str = "guide"
                    history=None, model=None, effort=None,
                    image_size: tuple[int, int] = (0, 0), context: str = "",
                    timeout: float = 120.0, cancel_event=None,
-                   session_id: str | None = None) -> dict:
+                   session_id: str | None = None,
+                   title: str | None = None) -> dict:
     """Ask a vision-capable OpenCode model about the screenshot."""
     if mode == "control":
         prompt = _control_prompt(question, history, image_size, context)
@@ -272,11 +283,11 @@ def analyze_screen(question: str, image_path: str | Path, *, mode: str = "guide"
         prompt = _guide_prompt(question, history, image_size)
     r = _run_opencode(prompt, image_path, model=model, effort=effort,
                       timeout=timeout, cancel_event=cancel_event,
-                      session_id=session_id)
+                      session_id=session_id, title=title)
     if (not r.get("ok") and r.get("error_code") == "VISION_EMPTY"
             and not (cancel_event is not None and cancel_event.is_set())):
         # Some provider runs finish with no text event; retry once before surfacing an error.
         r = _run_opencode(prompt, image_path, model=model, effort=effort,
                           timeout=timeout, cancel_event=cancel_event,
-                          session_id=session_id)
+                          session_id=session_id, title=title)
     return r

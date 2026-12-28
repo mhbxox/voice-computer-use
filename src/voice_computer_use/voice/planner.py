@@ -381,6 +381,11 @@ def _plan_opencode(text: str, cfg: dict, timeout: float | None = None,
     cmd = [exe, "run", "--format", "json"]
     if model:
         cmd += ["--model", f"{model}#{effort_val}" if effort_val else model]
+    try:
+        from voice_computer_use.voice import computer_agent as _ca
+        cmd += ["--session", _ca.get_or_create_session_id(), "--title", _ca.SESSION_TITLE]
+    except Exception:
+        pass
     cmd.append(prompt)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True,
@@ -433,7 +438,13 @@ def chat_reply(text: str, history: list[dict] | None = None,
                 from voice_computer_use.voice import model_policy
                 resolved = model_policy.resolve_task_model(model, effort, text)
                 cmd = [exe, "run", "--format", "json", "--model",
-                       f"{resolved['model_id']}#{resolved['effort']}", prompt]
+                       f"{resolved['model_id']}#{resolved['effort']}"]
+                try:
+                    from voice_computer_use.voice import computer_agent as _ca
+                    cmd += ["--session", _ca.get_or_create_session_id(), "--title", _ca.SESSION_TITLE]
+                except Exception:
+                    pass
+                cmd.append(prompt)
                 r = subprocess.run(cmd, capture_output=True, text=True,
                                    timeout=float(cfg.get("opencode", {}).get("timeout", 60.0)))
                 if r.returncode == 0:

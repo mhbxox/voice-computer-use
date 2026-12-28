@@ -878,11 +878,19 @@ def _run_screen_help(question: str, control: bool, progress) -> dict:
     if str(effort).lower() == "auto":
         effort = None
     history = mem.recent(turns=2)
+    try:
+        from voice_computer_use.voice import computer_agent as _ca
+        _sess_id = _ca.get_or_create_session_id()
+        _sess_title = _ca.SESSION_TITLE
+    except Exception:
+        _sess_id = None
+        _sess_title = None
     if not control:
         r = vision.analyze_screen(question, img_path, mode="guide", history=history,
                                   model=model_choice, effort=effort,
                                   image_size=(img_w, img_h), timeout=120.0,
-                                  cancel_event=cancel)
+                                  cancel_event=cancel, session_id=_sess_id,
+                                  title=_sess_title)
         if not r.get("ok"):
             if r.get("error_code") == "VISION_CANCELLED":
                 return _cancelled_result("screen_help", path=img_path)
@@ -915,7 +923,8 @@ def _run_screen_help(question: str, control: bool, progress) -> dict:
         r = vision.analyze_screen(question, path, mode="control", history=history,
                                   model=model_choice, effort=effort,
                                   image_size=(img_w, img_h), context=context, timeout=120.0,
-                                  cancel_event=cancel)
+                                  cancel_event=cancel, session_id=_sess_id,
+                                  title=_sess_title)
         if not r.get("ok"):
             if r.get("error_code") == "VISION_CANCELLED" or cancel.is_set():
                 return _cancelled_result("game_control", actions, last_model, path)
@@ -1005,7 +1014,8 @@ def _run_screen_help(question: str, control: bool, progress) -> dict:
                                   path, mode="guide", history=history,
                                   model=model_choice, effort=effort,
                                   image_size=(img_w, img_h), timeout=120.0,
-                                  cancel_event=cancel)
+                                  cancel_event=cancel, session_id=_sess_id,
+                                  title=_sess_title)
         if not r.get("ok") and r.get("error_code") == "VISION_CANCELLED":
             return _cancelled_result("game_control", actions, last_model, path)
         last_reply = r.get("text") if r.get("ok") else ""

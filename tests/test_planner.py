@@ -115,6 +115,8 @@ def test_opencode_planner_uses_low_effort_for_execution(monkeypatch):
     assert plan and plan["intent"] == "app_launch"
     mi = seen["cmd"].index("--model")
     assert seen["cmd"][mi + 1] == "opencode-go/deepseek-v4.1-flash#low"
+    assert "--session" in seen["cmd"] and "--title" in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--title") + 1] == "دستیار صوتی"
     # explicit per-task effort override is still honored
     seen.clear()
     planner._plan_opencode("تلگرام رو باز کن", cfg, timeout=5, effort="high")

@@ -26,6 +26,7 @@ from voice_computer_use.voice import vision
 
 _SESSION_LOCK = threading.RLock()
 _LIFETIME_SESSION_ID: str | None = None
+SESSION_TITLE = "دستیار صوتی"
 
 
 def _new_session_id() -> str:
@@ -616,7 +617,7 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
             sid = session_id
         r = vision._run_opencode(prompt, path, model=model_choice, effort=effort,
                                  timeout=timeout, cancel_event=cancel_event,
-                                 session_id=sid)
+                                 session_id=sid, title=SESSION_TITLE)
         if (not r.get("ok") and not full_prompt
                 and r.get("error_code") in ("VISION_CLI_ERROR", "VISION_EMPTY")):
             # Session continuation failed (e.g. stale session): rotate the lifetime session
@@ -626,7 +627,7 @@ def run_computer_agent(task: str, *, progress=None, model_override: dict | None 
                                    extra_context=extra_context)
             r = vision._run_opencode(prompt, path, model=model_choice, effort=effort,
                                      timeout=timeout, cancel_event=cancel_event,
-                                     session_id=session_id)
+                                     session_id=session_id, title=SESSION_TITLE)
             full_prompt = True
         if not r.get("ok"):
             if r.get("error_code") == "VISION_CANCELLED" or (
