@@ -84,6 +84,34 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
 - **Agent too broad / unwanted actions**: set `agent.enabled=false` or say «عامل کامپیوتر رو خاموش کن»; use
   `agent.max_steps=1..5`, use **■ Stop**, or keep the kill switch handy. Model output is treated as untrusted
   data; never leave it running on pages with untrusted instructions.
+- **`ACTION_BLOCKED` / model key combos rejected**: the non-blocking safety guard blocks dangerous combos
+  (`alt+f4`, `ctrl+w/q`, `super+q/w/l/r`, `ctrl+shift+w/q/delete`, `shift+delete`, `ctrl+alt+delete/backspace`,
+  `ctrl+f4`) for agent/planner/Game Assist actions and records `agent_guard/blocked` in audit. Add extras with
+  `agent.safety.dangerous_keys` or disable with `agent.safety.block_dangerous_keys=false`.
+- **`SCREEN_PROTECTED` / `SCREEN_PRIVATE_FAILED`**: the active app matched `agent.safety.protected_apps`
+  (password manager) so the screenshot was deleted and not sent; or `agent.private_mode="active_app"` could not
+  find active window geometry (fail closed). Switch away from the password manager; for private mode ensure
+  the active window reports geometry via COSMIC (`voice-doctor`). Background protected windows are masked
+  black; inspect `/tmp/opencode/screen-latest.png` after a run. `agent.max_image_width` (default 1600) downscales
+  screenshots; set 0 to send full resolution if small text is unreadable.
+- **`STALE_REF` / `ATSPI_UNAVAILABLE` / wrong element refs**: set `agent.use_atspi=false` to skip accessibility
+  snapshots and rely on coordinates. The bridge runs in a child process and silently falls back when the
+  accessibility bus is unavailable; on Telegram/AT-SPI apps check `voice-doctor` AT-SPI status and that
+  `at-spi2-core`/`gsettings-desktop-schemas` are installed. Refs refresh every screenshot, so never reuse an
+  old `eN` ref after the UI changed.
+- **Annotations don't appear / block clicks**: marks require `agent.annotations_enabled=true` and a running
+  panel (overlay lives in the panel process; `panel.sock` must accept `annotate`). Overlay is click-through
+  by design and auto-clears after `duration_s` (default 8s); test manually
+  `{"cmd":"annotate","marks":[{"type":"circle","x":100,"y":100,"r":40}]}` to `panel.sock`. If marks are offset,
+  check that model marks are screenshot-pixel coords (they are scaled to logical screen); inspect panel log for
+  `annotation overlay error`.
+- **Streaming / change gate**: `agent.stream_actions=false` disables incremental parsing if a provider's event
+  format is unusual; the loop then parses the whole response. `agent.change_wait_s=0` disables polling after
+  actions; otherwise an unchanged screen is polled up to `change_wait_s` and described in the follow-up. If a
+  screen is intentionally animated, the gate may wait the full timeout before continuing — lower it or set 0.
+- **Agent/Screen Help benchmark**: run `PYTHONPATH=src .venv/bin/python scripts/e2e_fake.py` and
+  `.venv/bin/python scripts/bench_agent.py --fake`; see [BENCHMARKS.md](BENCHMARKS.md). Live benchmark
+  `--live --task "..."` uses real OpenCode/portal.
 
 ## Screen Help / Game Assist
 
@@ -145,6 +173,17 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   single-instance lock `/tmp/opencode/voice-panel-instance.lock`; kill duplicates `pkill -f voice-panel`.
 - **F9 doesn't work**: `./scripts/install_cosmic_f9.sh` (backs up COSMIC custom shortcuts file); ensure F9 not
   already bound; test `wtype -k F9` or press F9. Shortcut calls `scripts/panel_hotkey.sh` (uses `panel.sock`).
+- **Stop/kill global shortcuts don't work**: rerun `./scripts/install_cosmic_f9.sh`; it backs up
+  `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom` and adds Ctrl+Alt+Shift+S/K only when
+  not already bound (conflicts print a warning and are preserved). Override with `STOP_COMBO=... KILL_COMBO=...`
+  or `shortcuts.stop`/`shortcuts.force_kill`; Esc is rejected by the installer. Shortcuts call
+  `scripts/panel_stop_hotkey.sh` (`{"cmd":"stop"}`) and `scripts/panel_force_kill_hotkey.sh` (`{"cmd":"force_kill"}`).
+  Check `panel.sock` exists (`ls ~/.local/state/voice-computer-use/`), and test:
+  `echo '{"cmd":"stop"}' | nc -U ~/.local/state/voice-computer-use/panel.sock`.
+- **Barge-in doesn't cancel**: ensure `barge_in=true` (default), `continuous_listen=true`, and TTS is not
+  holding the mic (echo guard); look for `barge-in stt`/`barge-in stop` lines in the panel log. Stop phrases
+  are short («وایسا»، «توقف»، «بسه»، «کافیه»، «لغو»، `stop`, `cancel`, `abort`, …); force kill needs explicit
+  «فورس کیل»/`force kill`. Normal utterances while busy are queued as text, not run immediately.
 - **F8 / panel move doesn't work**: rerun `./scripts/install_cosmic_f9.sh` to add F8 (calls
   `scripts/panel_move_hotkey.sh` → `{"cmd":"move_mode"}`); in move mode use arrows/WASD, Shift = faster,
   Enter/Esc = done. Voice «پنل رو ببر بالا راست» sends `move_panel` to `panel.sock`. Saved position is

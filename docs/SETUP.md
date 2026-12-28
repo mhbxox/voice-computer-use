@@ -94,10 +94,16 @@ selected model on demand.
 
 The general agent uses the same OpenCode CLI + vision models (`opencode run --format json --model ...#effort
 --file <screenshot>`) and portal daemon screenshot/input as Screen Help; no extra dependency. Configure in
-`assistant.json` under `agent` (`enabled`, `max_steps` default 25, `action_delay_s` 0.25, `model` auto,
-`effort` low). It is enabled by default; say «عامل کامپیوتر رو خاموش کن» or set `agent.enabled=false` to
-return to shortcut/planner-only behavior. Screenshots are sent to the configured OpenCode provider when the
-agent runs (see SECURITY.md).
+`assistant.json` under `agent`: `enabled`, `max_steps` (25), `action_delay_s` (0.25), `max_batch_actions` (6),
+`model` (`auto`), `effort` (`low`), `max_image_width` (1600), `change_wait_s` (1.5), `stream_actions` (true),
+`private_mode` (`off` or `active_app`), `use_atspi` (true), `annotations_enabled` (true), and `safety`
+(`block_dangerous_keys`, `dangerous_keys`, `protected_apps`). It is enabled by default; say
+«عامل کامپیوتر رو خاموش کن» or set `agent.enabled=false` to return to shortcut-only/planner behavior.
+Screenshots are sent to the configured OpenCode provider when the agent runs; password managers are blocked
+and `private_mode=active_app` restricts captures to the active window (see SECURITY.md).
+
+`shortcuts.stop` / `shortcuts.force_kill` (defaults `ctrl+alt+shift+s` / `ctrl+alt+shift+k`) and `barge_in`
+default to sensible values in the example config; `barge_in` enables spoken stop/cancel while a task runs.
 
 ### Optional TTS voice (Piper English/Persian)
 
@@ -153,16 +159,21 @@ It installs:
 - default configs (only if missing) → `~/.config/voice-computer-use/{assistant,planner}.json`
 - reloads/enables/starts `voice-wake-word.service`
 
-Optional global **F9** cycle (closed → open panel; idle → record; recording → stop/send) and **F8**
-panel move mode (arrows/WASD move, Shift faster, Enter/Esc done — works when a game captures the mouse):
+Optional global shortcuts: **F9** cycle (closed → open panel; idle → record; recording → stop/send), **F8**
+panel move mode (arrows/WASD move, Shift faster, Enter/Esc done — works when a game captures the mouse),
+**Ctrl+Alt+Shift+S** stop/cancel and **Ctrl+Alt+Shift+K** force kill:
 
 ```bash
 ./scripts/install_cosmic_f9.sh   # backs up ~/.config/cosmic/.../Shortcuts/v1/custom first
 ```
 
-It adds missing F9/F8 shortcuts and backs up the COSMIC custom shortcuts file first. F8 calls
-`scripts/panel_move_hotkey.sh` (sends `{"cmd":"move_mode"}` to `panel.sock`); the panel persists its position
-in `assistant.json` under `ui.panel_pos`.
+It backs up the COSMIC custom shortcuts file, adds missing F9/F8 entries, and adds Stop/Kill only if their
+combos are free (it parses existing bindings and warns/skips on conflicts; it never overwrites another binding
+and rejects Esc combos). Override with `STOP_COMBO=ctrl+alt+shift+s KILL_COMBO=ctrl+alt+shift+k` (also mirrored
+in `assistant.json` `shortcuts.stop`/`shortcuts.force_kill`). F8 calls `scripts/panel_move_hotkey.sh`
+(`{"cmd":"move_mode"}`); Stop/Kill call `scripts/panel_stop_hotkey.sh` / `scripts/panel_force_kill_hotkey.sh`
+(`{"cmd":"stop"}` / `{"cmd":"force_kill"}` to `panel.sock`); the panel persists its position in `assistant.json`
+under `ui.panel_pos`.
 
 ## 4. Portal input daemon (RemoteDesktop + ScreenCast)
 

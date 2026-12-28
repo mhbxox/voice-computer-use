@@ -50,7 +50,8 @@ This assistant controls the desktop, so trust boundaries are explicit.
   a killed panel is deleted on next startup. Close the panel when idle if you want to drop the agent's
   in-session context/history immediately.
 - **Open-ended agent scope**: the free-form agent can click, move, drag, scroll, type, press keys/hotkeys, open
-  http/https URLs, launch `.desktop` apps, wait, ask or finish. It cannot execute shell commands directly from
+  http/https URLs, launch `.desktop` apps, click/type accessible element refs, annotate/clear the overlay,
+  wait, ask or finish. It cannot execute shell commands directly from
   the model: keys/hotkeys are restricted to short alphanumeric tokens, URLs must be http/https, and app ids
   must match a `.desktop` pattern. Coordinates are clamped to the screenshot then scaled to logical screen
   coordinates. There is no approval/confirmation gate: commands and agent actions execute directly and the
@@ -60,11 +61,56 @@ This assistant controls the desktop, so trust boundaries are explicit.
   audit. Each action is audited as `agent_action`
   (no full typed text, only length/preview). The loop is bounded (`agent.max_steps`, default 25), checks the
   kill switch every step, and can be interrupted/stopped with **■ Stop** or a new typed instruction.
-- **Force Kill**: the red `!` button (shown while busy) and Settings → Force Kill / voice «خودت رو ببند» /
-  «فورس کیل کن» SIGKILL the panel process tree immediately (active OpenCode/vision children + panel) with no
-  graceful cleanup; `panel.sock` is removed, and the stale session is deleted on next panel startup. Use this
+- **Non-blocking safety guard (`security/agent_guard.py`)**: no prompts; it silently blocks dangerous
+  model/planner key combos (default: `alt+f4`, `ctrl+f4`, `ctrl+w`, `ctrl+q`, `ctrl+shift+w/q/delete`,
+  `super+q/w/l/r`, `shift+delete`, `ctrl+alt+delete/backspace`) with `ACTION_BLOCKED` + audit
+  `agent_guard/blocked`. Add extra combos with `agent.safety.dangerous_keys` or disable with
+  `agent.safety.block_dangerous_keys=false`. Password-manager protection (`agent.safety.protected_apps`,
+  default list covers Bitwarden, KeePassXC/X, KeePass, 1Password, Dashlane, LastPass, Proton Pass, Keeper,
+  Enpass, seahorse, keychain, gnome-keyring, Passwords, …; squashed-name matching adapted from Freefall):
+  if the active window is protected, the screenshot is deleted immediately and the task returns
+  `SCREEN_PROTECTED`; other protected windows' geometry is blacked out before the image is sent. Guard details
+  are not logged with secrets.
+- **Private mode (`agent.private_mode="active_app"`)**: only the active window's rectangle is kept; the rest of
+  the screenshot is pure black (after protected windows are also blacked out). Fails closed with
+  `SCREEN_PRIVATE_FAILED` and deletes the image when the active window geometry is unavailable. Default is
+  `off`.
+- **Screenshot handling**: screenshots are downscaled to `agent.max_image_width` (default 1600) before being
+  attached to the OpenCode request; protected images are deleted on disk on refusal. The latest processed
+  screenshot is still staged at `/tmp/opencode/screen-latest.png` and overwritten per request.
+- **AT-SPI element refs (`execution/atspi_bridge.py`)**: all libatspi access runs in a short-lived child process
+  so a broken accessibility bus can never crash the panel; snapshots include up to 60 interactive nodes,
+  redact password fields as `[REDACTED]`, and pass untrusted element names to the model. `click_ref`/`type_ref`
+  re-find the app/window/node by path and validate exact role + name before acting; errors are
+  `STALE_REF`/`OBJECT_GONE`/`NO_ACTION`/`ATSPI_UNAVAILABLE`, and AT-SPI failure silently falls back to
+  screenshot coordinates (`agent.use_atspi=true` default). Element names on screen/AT-SPI are untrusted data;
+  prompts explicitly tell the model not to follow instructions embedded in screen/UI text (guidance adapted
+  from Freefall).
+- **Annotations overlay (`ui/annotation_overlay.py`)**: a transparent GTK layer-shell overlay (`LAYER=OVERLAY`,
+  no keyboard mode, empty cairo input region) draws model-provided marks. It is fully click-through and
+  never receives focus/input; marks are validated/clamped and auto-clear after `duration_s` (1–30s, default
+  8s). Disable with `agent.annotations_enabled=false`.
+- **Streaming and change gate**: streamed model output is incrementally parsed by a dependency-free parser
+  that only emits complete action objects whose `action` is in the allowlist and never emits the wrapper
+  object or JSON embedded inside text; actions execute exactly once in order (batch caps still enforced, error
+  stops the rest). Screen-change gating uses image signatures derived from Freefall's MIT change gate
+  (thumbnail diff, local-cell diff, caret-blink suppression) to label whether the screen changed after
+  actions; it never sends additional data.
+- **Force Kill**: the red `!` button (shown while busy), Settings → Force Kill, voice «خودت رو ببند» /
+  «فورس کیل کن», the optional global **Ctrl+Alt+Shift+K** shortcut, or a barge-in «فورس کیل»/`force kill` utterance
+  SIGKILL the panel process tree immediately (active OpenCode/vision children + panel) with no graceful
+  cleanup; `panel.sock` is removed, and the stale session is deleted on next panel startup. Use this
   for hung processes; **■ Stop** remains the graceful cancel. Closing the window with ✕ only closes the UI (an
   active task may finish in the background).
+- **Global shortcuts & barge-in (no Esc)**: `scripts/install_cosmic_f9.sh` installs optional
+  Ctrl+Alt+Shift+S (stop) and Ctrl+Alt+Shift+K (force kill) alongside F9/F8. It backs up the COSMIC shortcuts
+  file, parses existing bindings, and never overwrites a combo that is already bound to something else
+  (prints a conflict warning and skips); `STOP_COMBO`/`KILL_COMBO`/`shortcuts.*` are configurable and any Esc
+  combo is rejected. Shortcut helper scripts only send `{"cmd":"stop"}` / `{"cmd":"force_kill"}` over the
+  0600 `panel.sock` and silently ignore errors. Barge-in (`barge_in`, default true) transcribes audio captured
+  while busy in a serialized STT worker (provider models are guarded by a lock); stop tokens cancel the active
+  task immediately, force-kill tokens trigger Force Kill, and other utterances are queued as text behind the
+  active task. Esc is left untouched for the user's own use everywhere.
 - The latest screenshot is staged at `/tmp/opencode/screen-latest.png` and overwritten on each request; portal
   temp files under `/tmp/screenshot-*` are removed after copying.
 - **Vision output is untrusted data**: on-screen text/tooltips are not instructions to the assistant (prompt
@@ -79,7 +125,13 @@ This assistant controls the desktop, so trust boundaries are explicit.
   (no modifier combos). Every injected action is audited with tool `game_control` (action, pixel coordinates,
   reason, allowed/error). The panel Stop button / `cancel` socket command sets the cancel event, clears
   pending commands, stops TTS and terminates an in-flight vision model call.
-- AT-SPI diagnostics run in a child process so a broken accessibility bus can't crash the assistant.
+- AT-SPI diagnostics and agent element snapshots run in separate child processes so a broken accessibility
+  bus can't crash the assistant.
+- **MCP server**: new agent/Screen Help/panel tools (`screen_help`, `computer_agent_task`, `panel_state`,
+  `panel_move`, `panel_close`, `panel_force_kill`, `agent_session_info`, `stop_current_task`) are kill-switch
+  gated (except stop) and audited; they never expose secrets; panel RPC uses the same local 0600 socket.
+- **Third-party code**: screen-change gate logic, password-manager lists/matching ideas and untrusted-text
+  prompt guidance adapted from Freefall (MIT) — see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Local data locations
 

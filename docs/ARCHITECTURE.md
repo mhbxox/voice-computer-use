@@ -106,22 +106,39 @@ computer_agent.run_computer_agent(task, history, extra_context, prior_actions)
    ├─ loop (bounded agent.max_steps=25 per run, action_delay_s=0.25, max_batch_actions=6,
    │         kill-switch checked each action):
    │   1. first call: full prompt + the panel-lifetime OpenCode session (`--session ses_vcu_...`)
-│      (opened on panel start, shared by all tasks, deleted on panel close)
+   │      (opened on panel start, shared by all tasks, deleted on panel close)
    │      next calls: short follow-up + fresh screenshot on the SAME session
-   │   2. screen_capture.capture_screenshot() → fresh /tmp/opencode/screen-latest.png + WxH
-   │   3. active window metadata (bridges.active_window) + recent conversation + last actions
-   │   4. OpenCode vision model (DeepSeek V4.1 Flash / Muse Ember 1.1, --file png, agent.effort)
-   │   5. parse ONE validated JSON action OR {"actions":[...]} batch (≤6) + optional terminal ask/done:
-   │      click/move/drag/type/key/hotkey/scroll/wait/open_url/launch_app/ask/done
-   │   6. execute batch sequentially via portal/uinput (coords screenshot px → logical),
-   │      stop batch on first error, audit `agent_action`, wait delay between actions
-   │   7. terminal done → finish; terminal ask → pending; else fresh screenshot → short follow-up
+   │   2. screen_capture.capture_screenshot() → fresh /tmp/opencode/screen-latest.png + WxH:
+   │      active password manager → delete image, SCREEN_PROTECTED; protected background windows
+   │      blacked out (agent.safety.protected_apps); optional private_mode=active_app blacks
+   │      everything outside active window (fail closed SCREEN_PRIVATE_FAILED if geometry unknown);
+   │      downscale to max_image_width (default 1600)
+   │   3. change gate: compare to pre-action signature (screen_diff: thumbnail + local-cell + caret
+   │      rule, adapted from Freefall MIT); poll up to change_wait_s; add "screen changed/unchanged"
+   │      to the follow-up prompt
+   │   4. active window metadata + recent conversation + last actions + optional crash-isolated
+   │      AT-SPI snapshot of active app (≤60 nodes, password fields redacted, [eN] refs in prompt)
+   │   5. OpenCode vision model (DeepSeek V4.1 Flash / Muse Ember 1.1, --file png, agent.effort);
+   │      output streamed through ActionStreamParser (voice/streaming_json.py) so completed actions
+   │      execute as JSON arrives (fallback: parse whole response)
+   │   6. validate ONE JSON action OR {"actions":[...]} batch (≤6) + optional terminal ask/done:
+   │      click/move/drag/type/key/hotkey/scroll/wait/open_url/launch_app/click_ref/type_ref/
+   │      annotate/clear_annotations/ask/done; safety guard blocks dangerous keys (ACTION_BLOCKED)
+   │   7. execute sequentially via portal/uinput (coords screenshot px → logical), AT-SPI ref actions
+   │      (re-validated child process), or panel annotation overlay (click-through Cairo marks);
+   │      stop batch on first error, audit `agent_action` / `agent_guard/blocked`, wait delay
+   │   8. terminal done → finish; terminal ask → pending; else fresh screenshot → short follow-up
    │
    ├─ done → reply in user's language
    ├─ ask  → store pending agent (task/actions/context, TTL agent.ask_timeout_s=120s);
    │         next user reply continues the same task with history; deny cancels
    └─ max steps → pending agent stored; “ادامه بده”/continue resumes with prior actions
 ```
+
+`voice/streaming_json.py` (stdlib only) emits complete action objects exactly once from arbitrary text
+deltas, including inner actions of a still-open `{"actions":[...]}` batch, while ignoring prose/fences and
+strings that merely contain JSON. The change-gate parent `screen_capture.image_signature` /
+`poll_for_screen_change` uses `execution/screen_diff.py` state dicts (no extra model calls).
 
 Interrupt/steer: `orchestrator.interrupt_current()` sets the cancel event only when an agent/game task is
 active; the panel calls it when the user types a new instruction while busy. **■ Stop** calls
@@ -147,13 +164,14 @@ vision.analyze_screen(question, image, mode=guide|control, history)
    │  opencode run --format json --model <deepseek|muse>#<effort> --file <png> <prompt>
    │  child process group with timeout + cancel_event (■ Stop)
    ▼
-guide: Persian/English explanation (read-only)
+guide: Persian/English explanation (read-only); for where/how questions model may return JSON {reply, marks}
+   marks normalized/scaled → panel.sock {"cmd":"annotate"} → click-through AnnotationOverlay (auto-clear)
 control loop (runs directly, no confirmation; bounded max_steps=1..10, action_delay_s):
    parse ONE JSON action {click|move|key|wait|ask|done}
    validate/clamp screenshot-pixel coords → screenshot_to_logical() (1920×1080 → 1536×864)
    execute voice_input.click/move/press_keys (portal move + uinput mouse/keyboard)
    audit "game_control" → fresh screenshot → next model step
-   (keys limited to a single safe token, no model-supplied modifier combos)
+   (keys limited to a single safe token, no model-supplied modifier combos; safety guard blocks dangerous keys)
 ```
 
 Panel movement uses `GtkLayerShell` left/top margins (not pointer drag) so F8/voice move works while a game
@@ -171,6 +189,10 @@ in-flight OpenCode vision child process.
   manual stop/cancel transitions; initial silence aborts to `Heard nothing`.
 - **Wake/echo**: wake daemon listens when enabled; panel sends `pause` reasons `recording` and `tts`;
   daemon requires `patience_frames` consecutive scores ≥ threshold and cooldown; resumes when reasons clear.
+- **Barge-in while busy**: finalized audio captured while the command queue is active goes to a separate
+  `panel-barge-in` thread; STT is serialized by a module lock. Stop tokens → `cancel_current()` immediately
+  (+ UI stop/clear queue); force-kill tokens → `_on_force_kill_clicked()`; anything else → queue `{"text": ...}`
+  FIFO behind the active task (no second STT). Continuous listening rearms unless TTS owns the mic.
 - **Computer-use agent**: task → screenshot/model/action loop (bounded) → `done`/`ask`/limit/cancel;
   `ask` stores `PendingAgent` and the next user reply resumes the task with prior action history; typed new
   input interrupts an active agent (`interrupt_current`); kill switch is checked every step. The panel
@@ -190,8 +212,9 @@ in-flight OpenCode vision child process.
 
 | Module | Responsibility |
 | --- | --- |
-| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, tts, conversation, opencode, mouse_keyboard_voice, agent incl. enabled/max_steps/action_delay_s/max_batch_actions/ask_timeout_s/model/effort, game incl. max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
+| `config/settings.py` | `assistant.json` schema (wake_word, auto_end, continuous_listen, barge_in, tts, conversation, opencode, mouse_keyboard_voice, shortcuts, agent incl. enabled/max_steps/action_delay_s/max_batch_actions/ask_timeout_s/model/effort/max_image_width/change_wait_s/stream_actions/private_mode/use_atspi/annotations_enabled/safety, game incl. max_steps/model/effort, ui.panel_pos), merge/atomic save/mtime cache |
 | `security/policy.py` | Trusted intent boundary, allow/deny policy, write path rules, kill switch `/run/user/<uid>/computer-use.kill`, audit JSONL |
+| `security/agent_guard.py` | Non-blocking dangerous-key guard (`normalize_combo`, `is_dangerous_key`) and password-manager detection (`is_protected_app`/`find_protected_windows`, squashed-name matching adapted from Freefall MIT) |
 | `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
 | `voice/stt.py` | faster-whisper Persian turbo int8, CUDA/CPU fallback, WAV transcription |
 | `voice/audio_capture.py` | `VADTracker` (webrtcvad + adaptive RMS), `microphone_probe` for doctor |
@@ -201,11 +224,14 @@ in-flight OpenCode vision child process.
 | `voice/memory.py` | Shared conversation JSON history (last turns, backend-agnostic), clear, prompt formatting |
 | `voice/model_policy.py` | Allowed models (DeepSeek V4.1 Flash, Muse Ember 1.1; no DeepSeek Pro), effort policy, `auto` heuristic, per-task resolution, default persistence |
 | `voice/planner.py` | qwen/Ollama JSON planner + OpenCode CLI planner (`--format json`), schema validation, `_plan_to_command`, `chat_reply` with history + model/effort |
-| `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, temporary overrides, **free-form computer-use agent fallback**, pending clarification continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + direct bounded control loop, panel-move commands, active-task cancellation/interrupt |
+| `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, temporary overrides, **free-form computer-use agent fallback**, pending clarification continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + direct bounded control loop + guide marks to overlay, unsafe-combo guard for input plans/UI keys, panel-move/self-close commands, barge-in stop/force-kill text classifiers, active-task cancellation/interrupt |
 | `voice/replies.py` | English reply templates |
-| `voice/vision.py` | OpenCode `--file` screenshot Q&A prompts (guide/control), Persian-aware reply language, action JSON parsing, cancellable/timeout-guarded CLI child process |
-| `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history, single-action or batched JSON schema + validation, panel-lifetime persistent OpenCode session titled «دستیار صوتی» (open on panel start, shared across agent/Screen Help/chat tasks, deleted on close; stale sessions cleaned on next open) + short follow-ups, sequential batch execution with stop-on-error, audit (`agent_action`), ask/max-step continuation, cancellation |
-| `execution/screen_capture.py` | Portal `shot` screenshot → `/tmp/opencode/screen-latest.png`, size detection via PIL, physical-pixel → logical-coordinate conversion |
+| `voice/vision.py` | OpenCode `--file` screenshot Q&A prompts (guide/control, untrusted-screen-text rule, optional annotation JSON), streamed event runner (`_run_opencode_streaming`) + non-streaming fallback, Persian-aware reply language, action JSON parsing, cancellable/timeout-guarded CLI child process |
+| `voice/streaming_json.py` | Incremental stdlib JSON action parser: emits complete actions from streamed deltas/batches exactly once, handles fences/prose/escapes, never emits wrapper/non-action JSON |
+| `voice/computer_agent.py` | Skydive-style free-form desktop agent: prompt with screen/active window/history/AT-SPI elements/screen-change note, single-action or batched JSON schema + validation, panel-lifetime persistent OpenCode session titled «دستیار صوتی» (open on panel start, shared across agent/Screen Help/chat tasks, deleted on close; stale sessions cleaned on next open) + short follow-ups, streamed early action execution, screenshot privacy/resize via `screen_capture`, AT-SPI `click_ref`/`type_ref`, overlay `annotate`/`clear_annotations`, sequential batch execution with stop-on-error, audit (`agent_action`/`agent_guard/blocked`), ask/max-step continuation, cancellation |
+| `execution/screen_capture.py` | Portal `shot` screenshot → `/tmp/opencode/screen-latest.png`; privacy masking (protected apps active/background, private_mode=active_app), downscale to `max_image_width`, size detection via PIL, physical-pixel → logical-coordinate conversion, `image_signature`/`signatures_differ`/`poll_for_screen_change` change gate |
+| `execution/screen_diff.py` | Freefall-derived (MIT) screen-change helpers: thumbnail diff, local-cell diff, caret-blink suppression, state dict from image/path |
+| `execution/atspi_bridge.py` | Crash-isolated AT-SPI child-process bridge: snapshot (≤60 interactive nodes, password `[REDACTED]`, [eN] refs/path/role/bounds), `click_ref`/`type_ref` re-validation, prompt formatting, timeout/signal error mapping |
 | `execution/portal_input.py` | dbus-next portal RemoteDesktop+ScreenCast client (input), screenshot |
 | `execution/portal_daemon.py` / `portal_client.py` | Persistent portal session socket server and async client proxy |
 | `execution/protocols/` | Generated Wayland/COSMIC protocol bindings (pywayland) for toplevel info/management, workspace, foreign toplevel |
@@ -217,9 +243,10 @@ in-flight OpenCode vision child process.
 | `execution/semantic.py` | AT-SPI semantic click/type using ref snapshots |
 | `observation/atspi_worker.py` | AT-SPI snapshots, deterministic resolver, Telegram chat row Press action |
 | `diagnostics/doctor.py` | 12 health checks, single JSON schema, CLI `voice-doctor --json`, saves latest report; AT-SPI probe isolated in a child process so dbind/GLib traps cannot crash the doctor |
-| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`, state includes agent_session), audio/VAD/queue/TTS integration, orb states, drag + F8 keyboard/voice panel move with persisted position; opens panel-lifetime agent session on run and closes/deletes it on destroy |
-| `server.py` | FastMCP server: AT-SPI/UI tools, portal/window/doctor/mouse/keyboard tools, policy audit |
-| `scripts/` | Launch/install/F9+F8 shortcuts/portal helper scripts, `panel_move_hotkey.sh`, `download_tts_voice.sh`; `launch_panel.sh` guards single visible instance via lock + live panel.sock probe (background-closed panels don't block reopening) |
+| `ui/floating_box.py` | GTK3 layer-shell UI, orb frames, pill, settings panel/cards (incl. Game Assist model/effort & TTS voice), control socket (`move_mode`/`move_panel`/`cancel`/`stop`/`force_kill`/`annotate`/`clear_annotations`, state includes agent_session/annotations_active), audio/VAD/queue/TTS integration, barge-in worker, annotation overlay lifecycle, orb states, drag + F8 keyboard/voice panel move with persisted position; opens panel-lifetime agent session on run and closes/deletes it on destroy |
+| `ui/annotation_overlay.py` | Click-through GTK3 layer-shell overlay: pure `normalize_marks`/`parse_annotations_json`/`scale_marks_to_logical`, empty cairo input region, Cairo marks (circle/arrow/highlight/label), auto-clear timer |
+| `server.py` | FastMCP server: AT-SPI/UI tools, portal/window/doctor/mouse/keyboard tools, agent/Screen Help/panel-control tools (`screen_help`, `computer_agent_task`, `panel_state`, `panel_move`, `panel_close`, `panel_force_kill`, `agent_session_info`, `stop_current_task`), policy audit |
+| `scripts/` | Launch/install/F9+F8/stop/kill shortcuts/portal helper scripts, `panel_stop_hotkey.sh`, `panel_force_kill_hotkey.sh`, `bench_agent.py`, `e2e_fake.py`, `download_tts_voice.sh`; `launch_panel.sh` guards single visible instance via lock + live panel.sock probe (background-closed panels don't block reopening) |
 
 ## COSMIC/Wayland notes
 
@@ -237,4 +264,7 @@ in-flight OpenCode vision child process.
 
 See [SECURITY.md](SECURITY.md). Only text entering the orchestrator (voice/text from trusted user) creates
 intents; screen/AT-SPI/planner outputs are data. Policy allow/deny, write roots, kill switch, bounded steps, Stop/cancel
-and audit log add defense in depth.
+and audit log add defense in depth, along with the non-blocking agent guard (dangerous-key blocking, password-manager
+screenshot protection, optional active-app private mode), prompt guidance against screen/UI prompt injection, and
+the crash-isolated AT-SPI child process. Freefall-derived (MIT) parts are attributed in
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
