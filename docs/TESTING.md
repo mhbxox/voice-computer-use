@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 121 passed
+# 122 passed
 ```
 
 The suite includes:
@@ -18,7 +18,7 @@ The suite includes:
 | Orchestrator & security | `tests/test_orchestrator.py`, `tests/test_security.py`, `tests/test_voice_input.py`, `tests/test_wake_word.py`, `tests/test_planner.py` |
 | Doctor | `tests/test_doctor.py` (single JSON, 12 checks, summary math, no sensitive fields) |
 | TTS & Persian | `tests/test_tts.py` (engine detection, voice list, Persian Piper voice resolution, auto language selection, fallback, enabled/disabled worker callbacks) |
-| Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, panel-lifetime persistent session lifecycle + stale cleanup + reuse across tasks + close/delete, short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, clarification continuation/cancel, direct execution with legacy preview config ignored, stop cancel, agent toggle/unsafe action validation) |
+| Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, panel-lifetime persistent session lifecycle/title «دستیار صوتی» + stale cleanup + reuse across tasks + close/delete, short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, clarification continuation/cancel, direct execution with legacy preview config ignored, stop cancel, agent toggle/unsafe action validation) |
 | Screen Help / Game Assist | `tests/test_vision_game.py` (vision guide/control prompts, JSON action parsing, screenshot→logical scaling, read-only help flow, bounded control loop running directly with no confirmation, unsafe key rejection, toggles, cancellation after action, compound-task routing to agent, TTS/game voice settings, STT game vocabulary + auto language) |
 | Panel UI | `tests/test_panel_ui.py` (176×36 pill, drag math, orb frames, settings panel toggles including Game Assist/TTS voice, queue execution, TTS echo guard, F8 move mode + persisted `ui.panel_pos`, Stop cancels active task, Force Kill SIGKILL handler and visibility) |
 | AT-SPI/policy | `tests/test_phase1.py` (pruner redaction, policy allow/deny, write roots) |
@@ -36,7 +36,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 121 passed).
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 122 passed).
 
 ## Manual live checklist (COSMIC/Wayland desktop)
 

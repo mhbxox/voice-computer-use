@@ -34,7 +34,7 @@ Replies can be spoken with offline English/Persian TTS.
   asks a vision model (DeepSeek V4.1 Flash or Muse Ember 1.1 via OpenCode `--file`) for one JSON action or
   a **short batch** of up to 6 predictable actions (`click`, `move`, `drag`, `type`, `key`, `hotkey`,
   `scroll`, `wait`, `open_url`, `launch_app`, `ask`, `done`), executes them through portal/uinput, takes a
-  fresh screenshot and repeats until done. One persistent OpenCode session stays open for the whole
+  fresh screenshot and repeats until done. One persistent OpenCode session titled «دستیار صوتی» stays open for the whole
   panel lifetime (opened with the panel, shared across all tasks; if you close the panel during a running
   task, that task finishes first and its session is deleted only afterwards—and you can reopen the panel at
   any time with a fresh session) and only short follow-ups are sent, so typical tasks take 1–2 vision calls
@@ -216,7 +216,7 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 121 passed
+# 122 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, English replies, conversation memory &
