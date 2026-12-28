@@ -586,3 +586,185 @@ def test_kill_button_revealed_while_busy_and_hidden_after():
     assert box.stop_btn.get_visible() is False
     assert box.kill_btn.get_visible() is False
     off.destroy()
+
+
+def test_panel_annotation_overlay_apply_clear_and_cleanup(monkeypatch, tmp_path):
+    fb, off, box = _make_box()
+
+    class _FakeOverlay:
+        def __init__(self):
+            self.shown = []
+            self.cleared = 0
+            self.shutdown_called = 0
+
+        def show_marks(self, marks, duration_s=8.0):
+            self.shown.append((marks, duration_s))
+            return True
+
+        def clear(self):
+            self.cleared += 1
+
+        def shutdown(self):
+            self.shutdown_called += 1
+
+    ov = _FakeOverlay()
+    box._annotation_overlay = ov
+    marks = [{"type": "circle", "x": 10, "y": 20, "r": 30}]
+    box._apply_annotations(marks, 6.5)
+    assert box._annotations_active is True
+    assert ov.shown == [(marks, 6.5)]
+    box._clear_annotations()
+    assert box._annotations_active is False and ov.cleared == 1
+    from voice_computer_use.voice import computer_agent as ca
+    from voice_computer_use.voice import orchestrator as orch
+    box._control_socket_path = lambda: str(tmp_path / "panel.sock")
+    monkeypatch.setattr(orch, "cancel_current", lambda: True)
+    monkeypatch.setattr(ca, "close_persistent_session", lambda delete=True: "ses_x")
+    box._cleanup_control()
+    assert ov.shutdown_called == 1 and box._annotation_overlay is None
+    off.destroy()
+
+
+def test_control_socket_annotate_and_clear_commands(monkeypatch, tmp_path):
+    import json
+    import os
+    import socket as _socket
+    import time
+
+    fb, off, box = _make_box()
+    sock_path = str(tmp_path / "panel.sock")
+    box._control_socket_path = lambda: sock_path
+    applied = []
+    monkeypatch.setattr(
+        box, "_apply_annotations",
+        lambda marks, dur=8.0: (applied.append(("annotate", marks, dur)), False)[1])
+    monkeypatch.setattr(
+        box, "_clear_annotations",
+        lambda: (applied.append(("clear",)), False)[1])
+    box._start_control_server()
+    try:
+        def rpc(payload):
+            with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as s:
+                s.settimeout(2)
+                s.connect(sock_path)
+                s.sendall((json.dumps(payload) + "\n").encode())
+                return json.loads(s.recv(4096).decode())
+
+        marks = [{"type": "circle", "x": 1, "y": 2, "r": 10}]
+        r = rpc({"cmd": "annotate", "marks": marks, "duration_s": 5})
+        assert r["ok"] and r["queued"] and r["marks"] == 1
+        for _ in range(50):
+            _flush()
+            if applied:
+                break
+            time.sleep(0.01)
+        assert applied and applied[0][0] == "annotate"
+        assert applied[0][1] == marks and applied[0][2] == 5.0
+        r2 = rpc({"cmd": "clear_annotations"})
+        assert r2["ok"]
+        for _ in range(50):
+            _flush()
+            if any(a[0] == "clear" for a in applied):
+                break
+            time.sleep(0.01)
+        assert any(a[0] == "clear" for a in applied)
+    finally:
+        try:
+            box._control_sock.close()
+        except Exception:
+            pass
+        try:
+            os.unlink(sock_path)
+        except OSError:
+            pass
+        off.destroy()
+
+
+def test_barge_in_stop_cancels_active_task(monkeypatch, tmp_path):
+    from voice_computer_use.voice import orchestrator as orch
+    from voice_computer_use.voice import stt
+
+    fb, off, box = _make_box()
+    monkeypatch.setattr(fb.GLib, "idle_add", lambda fn, *a: (fn(*a), 0)[1])
+    monkeypatch.setattr(stt, "transcribe_wav",
+                        lambda p: {"ok": True, "text": "وایسا", "latency_s": 0.1})
+    calls = []
+    monkeypatch.setattr(orch, "cancel_current", lambda: (calls.append("cancel"), True)[1])
+    monkeypatch.setattr(box, "_barge_stop_apply", lambda: calls.append("stop_ui") or False)
+    box._barge_in_worker("/tmp/opencode/fake.wav")
+    assert calls == ["cancel", "stop_ui"]
+    off.destroy()
+
+
+def test_barge_in_force_kill_and_normal_command(monkeypatch, tmp_path):
+    from voice_computer_use.voice import stt
+
+    fb, off, box = _make_box()
+    monkeypatch.setattr(fb.GLib, "idle_add", lambda fn, *a: (fn(*a), 0)[1])
+    monkeypatch.setattr(stt, "transcribe_wav",
+                        lambda p: {"ok": True, "text": "فورس کیل", "latency_s": 0.1})
+    killed = []
+    monkeypatch.setattr(box, "_on_force_kill_clicked", lambda *a: killed.append("kill"))
+    box._barge_in_worker("/tmp/opencode/fake.wav")
+    assert killed == ["kill"]
+
+    monkeypatch.setattr(stt, "transcribe_wav",
+                        lambda p: {"ok": True, "text": "بعد تنظیمات رو باز کن"})
+    submitted = []
+
+    class _Q:
+        def submit(self, item):
+            submitted.append(item)
+            return True
+
+    box._cmd_queue = _Q()
+    box._barge_in_worker("/tmp/opencode/fake.wav")
+    assert submitted == [{"text": "بعد تنظیمات رو باز کن"}]
+    off.destroy()
+
+
+def test_finalize_frames_routes_to_barge_in_when_busy(monkeypatch, tmp_path):
+    import os
+    import numpy as np
+
+    fb, off, box = _make_box()
+
+    class _ActiveQueue:
+        def active(self):
+            return True
+
+        def depth(self):
+            return 0
+
+        def submit(self, item):
+            raise AssertionError("busy audio should barge-in, not queue a wav")
+
+    box._cmd_queue = _ActiveQueue()
+    box.busy = True
+    barge = []
+    monkeypatch.setattr(box, "_barge_in_worker", lambda p: barge.append(p))
+
+    class _FakeThread:
+        def __init__(self, target=None, args=(), **kw):
+            self._t = target
+            self._a = args
+
+        def start(self):
+            self._t(*self._a)
+
+        def is_alive(self):
+            return False
+
+    monkeypatch.setattr(fb.threading, "Thread", _FakeThread)
+    monkeypatch.setattr(fb.GLib, "idle_add", lambda *a, **k: 0)
+    monkeypatch.setattr(box, "_wake_control", lambda *a, **k: None)
+    try:
+        box._finalize_frames([np.zeros(1600, dtype=np.int16)])
+        assert len(barge) == 1 and "panel-voice-" in barge[0]
+    finally:
+        for p in barge:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+        off.destroy()

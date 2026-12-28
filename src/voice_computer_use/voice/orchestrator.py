@@ -185,6 +185,72 @@ def is_cancel_text(text: str) -> bool:
     return len(words) <= 3 and any(w in _CANCEL_TOKENS for w in words)
 
 
+_BARGE_STOP_TOKENS = {
+    "stop", "cancel", "abort", "halt", "wait", "enough", "quit", "freeze",
+    "توقف", "وایسا", "وایستا", "ایست", "بس", "بسه", "کافیه", "کافی", "لغو",
+    "کنسل", "متوقف", "صبر", "صبر کن", "نگه دار", "ولش کن", "بیخیال",
+}
+
+
+def is_barge_stop_text(text: str) -> bool:
+    """True for short spoken stop/cancel utterances used for barge-in."""
+    t = _clean_token(text)
+    if not t:
+        return False
+    if t in _BARGE_STOP_TOKENS:
+        return True
+    if any(p in t for p in ("وایسا", "توقف", "کافیه", "بسه", "ولش کن", "کنسل کن")):
+        return len(t) <= 30
+    words = t.split()
+    return len(words) <= 3 and any(w in _BARGE_STOP_TOKENS for w in words)
+
+
+def is_force_kill_text(text: str) -> bool:
+    """True when a spoken utterance explicitly asks to force-kill the assistant."""
+    low = (text or "").lower()
+    cleaned = re.sub(r"[\u200c\s\-_]+", " ", low)
+    return any(k in low or k in cleaned for k in (
+        "فورس کیل", "فورس‌کیل", "force kill", "forcekill", "سیگکیل", "sigkill",
+    ))
+
+
+def _question_wants_annotations(text: str) -> bool:
+    low = (text or "").lower()
+    return any(k in low or k in (text or "") for k in (
+        "کجا", "کدوم", "کدام", "نشون", "نشان", "علامت", "روی چی", "دکمه",
+        "بزنم", "کلیک", "چطوری", "چطور", "چگونه", "where", "which", "show me",
+        "point", "click", "how do i", "how to", "tap",
+    ))
+
+
+def _annotations_enabled() -> bool:
+    try:
+        return bool(settings_mod.get_path("agent.annotations_enabled", True))
+    except Exception:
+        return True
+
+
+def _scale_marks_for_screen(raw_marks, src_w: int, src_h: int) -> list[dict]:
+    try:
+        from voice_computer_use.execution.voice_input import _logical_screen_size
+        lw, lh = _logical_screen_size()
+    except Exception:
+        lw, lh = int(src_w or 0), int(src_h or 0)
+    try:
+        from voice_computer_use.ui.annotation_overlay import scale_marks_to_logical
+        return scale_marks_to_logical(raw_marks, src_w, src_h, lw, lh)
+    except Exception:
+        return []
+
+
+def _send_annotations(marks: list[dict], duration_s: float = 8.0) -> bool:
+    if not marks:
+        resp = _panel_control({"cmd": "clear_annotations"})
+        return bool(resp and resp.get("ok"))
+    resp = _panel_control({"cmd": "annotate", "marks": marks, "duration_s": duration_s})
+    return bool(resp and resp.get("ok"))
+
+
 # ---------------------------------------------------------------- helpers
 def _clipboard_paste(text: str) -> None:
     saved = ""
@@ -886,18 +952,39 @@ def _run_screen_help(question: str, control: bool, progress) -> dict:
         _sess_id = None
         _sess_title = None
     if not control:
+        want_marks = _annotations_enabled() and _question_wants_annotations(question)
+        kw = {}
+        if want_marks:
+            kw["ask_annotations"] = True
         r = vision.analyze_screen(question, img_path, mode="guide", history=history,
                                   model=model_choice, effort=effort,
                                   image_size=(img_w, img_h), timeout=120.0,
                                   cancel_event=cancel, session_id=_sess_id,
-                                  title=_sess_title)
+                                  title=_sess_title, **kw)
         if not r.get("ok"):
             if r.get("error_code") == "VISION_CANCELLED":
                 return _cancelled_result("screen_help", path=img_path)
             return {"ok": False, "intent": "screen_help", "error_code": r.get("error_code", "VISION_FAILED"),
                     "reply": f"Screen analysis failed: {r.get('error_code')} {r.get('detail', '')}".strip()}
-        return {"ok": True, "intent": "screen_help", "read_only": True, "reply": r["text"],
-                "model": r.get("model"), "screenshot": img_path}
+        reply = r["text"]
+        marks_out: list[dict] = []
+        if want_marks:
+            try:
+                from voice_computer_use.ui.annotation_overlay import parse_annotations_json
+                parsed = parse_annotations_json(reply)
+            except Exception:
+                parsed = None
+            if parsed is not None:
+                reply_text, raw_marks = parsed
+                if reply_text.strip():
+                    reply = reply_text.strip()
+                marks_out = _scale_marks_for_screen(raw_marks, img_w, img_h)
+            try:
+                _send_annotations(marks_out)
+            except Exception:
+                pass
+        return {"ok": True, "intent": "screen_help", "read_only": True, "reply": reply,
+                "model": r.get("model"), "screenshot": img_path, "marks": marks_out}
 
     # control loop: bounded screenshot -> vision JSON action -> execute -> verify
     max_steps = max(1, min(10, int(gcfg.get("max_steps", 4) or 4)))
@@ -991,6 +1078,15 @@ def _run_screen_help(question: str, control: bool, progress) -> dict:
             if len(key) > 24 or not re.fullmatch(r"[A-Za-z0-9_]+", key):
                 last_reply = "Model returned an unsafe key; stopped."
                 break
+            try:
+                from voice_computer_use.security import agent_guard as _guard
+                if _guard.is_dangerous_key(key):
+                    pol.audit("agent_guard/blocked", "blocked",
+                              {"source": "game_control", "key": key})
+                    last_reply = "That key is blocked by the safety guard."
+                    break
+            except Exception:
+                pass
             if cancel.is_set():
                 return _cancelled_result("game_control", actions, last_model, path)
             res = vi.press_keys(key)
@@ -1059,9 +1155,27 @@ def _execute_input_plan(plan: dict, progress) -> dict:
         r = vi.type_text(plan.get("text", ""))
         r["reply"] = R("text_typed") if r.get("ok") else R("input_failed", code=r.get("error_code"))
     elif intent == "key_press":
+        combo = str(plan.get("key", "enter"))
+        try:
+            from voice_computer_use.security import agent_guard as _guard
+            if _guard.is_dangerous_key(combo):
+                pol.audit("agent_guard/blocked", "blocked", {"source": "input_plan", "key": combo})
+                return {"ok": False, "intent": intent, "error_code": "ACTION_BLOCKED",
+                        "reply": "That key is blocked by the safety guard."}
+        except Exception:
+            pass
         r = vi.press_keys(plan.get("key", "enter"))
         r["reply"] = R("key_pressed", key=plan.get("key")) if r.get("ok") else R("input_failed", code=r.get("error_code"))
     elif intent == "key_combo":
+        combo = str(plan.get("keys", ""))
+        try:
+            from voice_computer_use.security import agent_guard as _guard
+            if _guard.is_dangerous_key(combo):
+                pol.audit("agent_guard/blocked", "blocked", {"source": "input_plan", "keys": combo})
+                return {"ok": False, "intent": intent, "error_code": "ACTION_BLOCKED",
+                        "reply": "That key combination is blocked by the safety guard."}
+        except Exception:
+            pass
         r = vi.press_keys(plan.get("keys", ""))
         r["reply"] = R("key_combo", combo=plan.get("keys")) if r.get("ok") else R("input_failed", code=r.get("error_code"))
     else:

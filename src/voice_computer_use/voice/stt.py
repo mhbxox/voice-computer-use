@@ -5,6 +5,7 @@ Requires nvidia cublas/cudnn wheel libs on LD_LIBRARY_PATH (see scripts/run_pane
 from __future__ import annotations
 
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -20,6 +21,7 @@ INITIAL_PROMPT = (
 
 _model = None
 _model_cpu = None
+_TRANSCRIBE_LOCK = threading.RLock()
 
 
 def _load(device: str = "cuda"):
@@ -44,13 +46,14 @@ def _do_transcribe(m, path, language):
 def transcribe_wav(path: str | Path, language: str | None = "fa") -> dict:
     t0 = time.time()
     lang_arg = None if language in (None, "", "auto") else language
-    try:
-        text, lang = _do_transcribe(_load("cuda"), path, lang_arg)
-        device = "cuda"
-    except Exception:
-        # GPU busy/OOM (e.g. another model loaded): fall back to CPU int8
-        text, lang = _do_transcribe(_load("cpu"), path, lang_arg)
-        device = "cpu"
+    with _TRANSCRIBE_LOCK:
+        try:
+            text, lang = _do_transcribe(_load("cuda"), path, lang_arg)
+            device = "cuda"
+        except Exception:
+            # GPU busy/OOM (e.g. another model loaded): fall back to CPU int8
+            text, lang = _do_transcribe(_load("cpu"), path, lang_arg)
+            device = "cpu"
     return {"ok": bool(text), "text": text, "language": lang, "device": device,
             "latency_s": round(time.time() - t0, 2), "model": MODEL_ID}
 

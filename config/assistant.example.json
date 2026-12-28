@@ -19,6 +19,7 @@
     "aggressiveness": 2
   },
   "continuous_listen": true,
+  "barge_in": true,
   "queue_max": 10,
   "tts": {
     "enabled": false,
@@ -38,7 +39,22 @@
     "ask_timeout_s": 120,
     "model_timeout_s": 120,
     "model": "auto",
-    "effort": "low"
+    "effort": "low",
+    "max_image_width": 1600,
+    "change_wait_s": 1.5,
+    "stream_actions": true,
+    "private_mode": "off",
+    "use_atspi": true,
+    "annotations_enabled": true,
+    "safety": {
+      "block_dangerous_keys": true,
+      "protected_apps": [
+        "bitwarden", "keepassxc", "keepassx", "keepass", "1password",
+        "onepassword", "agilebits", "dashlane", "lastpass", "proton pass",
+        "protonpass", "keeper", "enpass", "seahorse", "keychain",
+        "keychainaccess", "gnome-keyring", "securityagent", "passwords"
+      ]
+    }
   },
   "game": {
     "screen_help_enabled": true,
@@ -55,6 +71,10 @@
   "opencode": {
     "default_model": "deepseek",
     "default_effort": "auto"
+  },
+  "shortcuts": {
+    "stop": "ctrl+alt+shift+s",
+    "force_kill": "ctrl+alt+shift+k"
   },
   "ui": {
     "show_indicators": true

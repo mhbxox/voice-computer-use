@@ -36,6 +36,7 @@ DEFAULT_SETTINGS: dict = {
         "aggressiveness": 2,
     },
     "continuous_listen": True,
+    "barge_in": True,
     "queue_max": 10,
     "tts": {
         "enabled": False,
@@ -56,6 +57,21 @@ DEFAULT_SETTINGS: dict = {
         "model_timeout_s": 120,
         "model": "auto",
         "effort": "low",
+        "max_image_width": 1600,
+        "change_wait_s": 1.5,
+        "stream_actions": True,
+        "private_mode": "off",
+        "use_atspi": True,
+        "annotations_enabled": True,
+        "safety": {
+            "block_dangerous_keys": True,
+            "protected_apps": [
+                "bitwarden", "keepassxc", "keepassx", "keepass", "1password",
+                "onepassword", "agilebits", "dashlane", "lastpass", "proton pass",
+                "protonpass", "keeper", "enpass", "seahorse", "keychain",
+                "keychainaccess", "gnome-keyring", "securityagent", "passwords",
+            ],
+        },
     },
     "game": {
         "screen_help_enabled": True,
@@ -72,6 +88,10 @@ DEFAULT_SETTINGS: dict = {
     "opencode": {
         "default_model": "deepseek",   # deepseek | muse | auto
         "default_effort": "auto",      # auto | low | medium | high | max
+    },
+    "shortcuts": {
+        "stop": "ctrl+alt+shift+s",
+        "force_kill": "ctrl+alt+shift+k",
     },
     "ui": {
         "show_indicators": True,

@@ -545,6 +545,230 @@ def desktop_key_press(key: str) -> dict:
     return r
 
 
+PANEL_POSITIONS = {"top-left", "top-right", "bottom-left", "bottom-right",
+                   "left", "right", "top", "bottom", "center"}
+
+
+def _panel_socket_path() -> Path:
+    env = os.environ.get("VOICE_PANEL_SOCKET")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".local" / "state" / "voice-computer-use" / "panel.sock"
+
+
+def _panel_rpc(payload: dict, timeout: float = 1.2) -> dict | None:
+    """Send one JSON command to the panel control socket; None if unreachable."""
+    import json as _json
+    import socket as _socket
+    try:
+        with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(_panel_socket_path()))
+            sock.sendall((_json.dumps(payload) + "\n").encode())
+            chunks = []
+            while True:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+                if len(b"".join(chunks)) >= 65536:
+                    break
+            raw = b"".join(chunks).decode(errors="ignore").strip()
+            if raw.startswith("{"):
+                parsed = _json.loads(raw)
+                return parsed if isinstance(parsed, dict) else {"ok": True, "raw": parsed}
+            return {"ok": True, "raw": raw}
+    except Exception:
+        return None
+
+
+def _panel_unavailable() -> dict:
+    return {"ok": False, "error_code": "PANEL_NOT_RUNNING"}
+
+
+@mcp.tool()
+def screen_help(question: str) -> dict:
+    """Read-only vision guide: answer a question about the current screen."""
+    g = _gate("screen_help", {"question_chars": len(question)})
+    if g: return g
+    from voice_computer_use.execution.screen_capture import capture_screenshot
+    cap = capture_screenshot()
+    if not cap.get("ok"):
+        pol.audit("screen_help", "error", {"error_code": cap.get("error_code")})
+        return cap
+    image_path = cap.get("path") or cap.get("uri") or ""
+    width = int(cap.get("width") or 0)
+    height = int(cap.get("height") or 0)
+    session_id = None
+    title = None
+    try:
+        from voice_computer_use.voice import computer_agent as _ca
+        session_id = _ca.get_or_create_session_id()
+        title = _ca.SESSION_TITLE
+    except Exception:
+        pass
+    from voice_computer_use.voice import vision
+    try:
+        r = vision.analyze_screen(
+            question, image_path, mode="guide", image_size=(width, height),
+            session_id=session_id, title=title)
+    except Exception as e:
+        pol.audit("screen_help", "error", {"question_chars": len(question),
+                                           "detail": str(e)[:200]})
+        return {"ok": False, "error_code": "VISION_FAILED", "detail": str(e)[:300],
+                "reply": "", "model": None, "screenshot": cap}
+    reply = r.get("text") or r.get("reply") or ""
+    pol.audit("screen_help", "allowed" if r.get("ok") else "error",
+              {"question_chars": len(question), "reply_chars": len(reply),
+               "model": r.get("model"), "error_code": r.get("error_code")})
+    out = {"ok": bool(r.get("ok")), "reply": reply, "model": r.get("model"),
+           "screenshot": cap}
+    if not r.get("ok"):
+        out["error_code"] = r.get("error_code") or "VISION_FAILED"
+        if r.get("detail"):
+            out["detail"] = r.get("detail")
+    return out
+
+
+@mcp.tool()
+def computer_agent_task(task: str, max_steps: int | None = None) -> dict:
+    """Run a free-form Skydive-style computer-use task via the computer agent."""
+    g = _gate("computer_agent_task", {"task_chars": len(task), "max_steps": max_steps})
+    if g: return g
+    import inspect
+    from voice_computer_use.voice import computer_agent
+    kwargs: dict = {}
+    if max_steps is not None:
+        try:
+            if "max_steps" in inspect.signature(computer_agent.run_computer_agent).parameters:
+                kwargs["max_steps"] = max_steps
+        except (TypeError, ValueError):
+            pass
+    try:
+        r = computer_agent.run_computer_agent(task, **kwargs)
+    except Exception as e:
+        pol.audit("computer_agent_task", "error",
+                  {"task_chars": len(task), "detail": str(e)[:200]})
+        return {"ok": False, "error_code": "AGENT_FAILED", "detail": str(e)[:300],
+                "reply": ""}
+    if not isinstance(r, dict):
+        r = {"ok": False, "error_code": "AGENT_FAILED", "reply": str(r or "")}
+    reply = r.get("reply") or r.get("text") or ""
+    pol.audit("computer_agent_task", "allowed" if r.get("ok") else "error",
+              {"task_chars": len(task), "reply_chars": len(str(reply)),
+               "max_steps": max_steps, "error_code": r.get("error_code")})
+    return r
+
+
+@mcp.tool()
+def panel_state() -> dict:
+    """Return the floating panel's state via its control socket."""
+    g = _gate("panel_state", {})
+    if g: return g
+    r = _panel_rpc({"cmd": "state"})
+    if r is None:
+        pol.audit("panel_state", "error", {"error_code": "PANEL_NOT_RUNNING"})
+        return _panel_unavailable()
+    pol.audit("panel_state", "allowed" if r.get("ok") else "error",
+              {"state": r.get("state")})
+    return r
+
+
+@mcp.tool()
+def panel_move(where: str) -> dict:
+    """Move the floating panel to a named position (e.g. top-right, center)."""
+    g = _gate("panel_move", {"where": where})
+    if g: return g
+    pos = (where or "").lower()
+    if pos not in PANEL_POSITIONS:
+        pol.audit("panel_move", "denied_invalid_position", {"where": where})
+        return {"ok": False, "error_code": "INVALID_POSITION", "where": where,
+                "allowed": sorted(PANEL_POSITIONS)}
+    r = _panel_rpc({"cmd": "move_panel", "where": pos})
+    if r is None:
+        pol.audit("panel_move", "error", {"where": pos, "error_code": "PANEL_NOT_RUNNING"})
+        return _panel_unavailable()
+    pol.audit("panel_move", "allowed" if r.get("ok") else "error", {"where": pos})
+    return r
+
+
+@mcp.tool()
+def panel_close() -> dict:
+    """Close the floating panel via its control socket."""
+    g = _gate("panel_close", {})
+    if g: return g
+    r = _panel_rpc({"cmd": "close_panel"})
+    if r is None:
+        pol.audit("panel_close", "error", {"error_code": "PANEL_NOT_RUNNING"})
+        return _panel_unavailable()
+    pol.audit("panel_close", "allowed" if r.get("ok") else "error", {})
+    return r
+
+
+@mcp.tool()
+def panel_force_kill() -> dict:
+    """Force-kill the floating panel/assistant via its control socket."""
+    g = _gate("panel_force_kill", {})
+    if g: return g
+    r = _panel_rpc({"cmd": "force_kill"})
+    if r is None:
+        pol.audit("panel_force_kill", "error", {"error_code": "PANEL_NOT_RUNNING"})
+        return _panel_unavailable()
+    pol.audit("panel_force_kill", "allowed" if r.get("ok") else "error", {})
+    return r
+
+
+@mcp.tool()
+def agent_session_info() -> dict:
+    """Sanitized persistent computer-agent session info (no secrets)."""
+    g = _gate("agent_session_info", {})
+    if g: return g
+    from voice_computer_use.voice import computer_agent as _ca
+    info: dict = {"ok": True, "session_id": None, "title": getattr(_ca, "SESSION_TITLE", None),
+                  "state_file": {"exists": False, "path": None, "pid": None,
+                                 "has_session_id": False}}
+    try:
+        info["session_id"] = _ca.current_session_id()
+    except Exception:
+        pass
+    try:
+        import json as _json
+        path = _ca._session_state_path()
+        sf = {"exists": path.exists(), "path": str(path), "pid": None,
+              "has_session_id": False}
+        if sf["exists"]:
+            try:
+                data = _json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    pid = data.get("pid")
+                    sf["pid"] = int(pid) if pid is not None else None
+                    sf["has_session_id"] = bool(data.get("session_id"))
+            except Exception:
+                pass
+        info["state_file"] = sf
+    except Exception:
+        pass
+    pol.audit("agent_session_info", "allowed",
+              {"has_session_id": bool(info.get("session_id")),
+               "state_exists": info["state_file"]["exists"]})
+    return info
+
+
+@mcp.tool()
+def stop_current_task() -> dict:
+    """Cancel the currently running long-running task (agent/vision)."""
+    from voice_computer_use.voice import orchestrator
+    try:
+        orchestrator.cancel_current()
+        cancelled = True
+    except Exception as e:
+        pol.audit("stop_current_task", "error", {"detail": str(e)[:200]})
+        return {"ok": False, "error_code": "CANCEL_FAILED", "detail": str(e)[:300],
+                "cancelled": False}
+    pol.audit("stop_current_task", "allowed", {"cancelled": cancelled})
+    return {"ok": True, "cancelled": cancelled}
+
+
 def main() -> None:
     print("voice-computer-use MCP server starting (stdio)", file=sys.stderr)
     mcp.run(transport="stdio")

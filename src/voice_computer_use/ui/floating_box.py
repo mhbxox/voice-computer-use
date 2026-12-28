@@ -1104,6 +1104,9 @@ class FloatingBox:
         self._move_mode = False
         self._defer_session_close = False
         self._closing = False
+        self._annotation_overlay = None
+        self._annotations_active = False
+        self._barge_threads: list = []
         self._settings_suppress = False
         self._settings_mtime = settings_mod.settings_mtime()
         self._settings_tick = 0
@@ -2135,6 +2138,49 @@ class FloatingBox:
             self._speak_reply(reply)
         return res
 
+    def _barge_stop_apply(self) -> bool:
+        self._cancel_queue_and_speech()
+        self._set_orb_state(ORB_WAITS)
+        self._set_status("Stopped.")
+        return False
+
+    def _barge_in_worker(self, wav_path: str) -> None:
+        """Transcribe an utterance captured while a task is active.
+
+        Stop/cancel utterances interrupt the active task immediately; explicit
+        force-kill utterances hard-kill the assistant; anything else is queued
+        as already-transcribed text behind the active task (FIFO).
+        """
+        text = ""
+        try:
+            from voice_computer_use.voice import stt
+            r = stt.transcribe_wav(wav_path)
+            text = (r.get("text") or "").strip()
+            _debug(f"barge-in stt text={text!r} latency={r.get('latency_s')}")
+        except Exception as e:
+            _debug(f"barge-in stt error: {e}")
+            return
+        if not text:
+            return
+        try:
+            from voice_computer_use.voice import orchestrator as orch
+            if orch.is_force_kill_text(text):
+                _debug(f"barge-in force kill: {text!r}")
+                GLib.idle_add(lambda: (self._on_force_kill_clicked(), False)[1])
+                return
+            if orch.is_barge_stop_text(text):
+                _debug(f"barge-in stop: {text!r}")
+                orch.cancel_current()
+                GLib.idle_add(self._barge_stop_apply)
+                return
+        except Exception:
+            pass
+        try:
+            if not self._cmd_queue.submit({"text": text}):
+                GLib.idle_add(lambda: (self._show_reply("Command queue is full; ignored."), False)[1])
+        except Exception:
+            pass
+
     def _queue_worker(self, item) -> None:
         if not isinstance(item, dict):
             return
@@ -2226,6 +2272,36 @@ class FloatingBox:
             self.stop_btn.set_visible(False)
             self._set_orb_state(ORB_WAITS)
             self._set_status("Stopped.")
+
+    # ------------------------------------------------------------ annotations
+    def _get_annotation_overlay(self):
+        if self._annotation_overlay is None:
+            from voice_computer_use.ui.annotation_overlay import AnnotationOverlay
+            self._annotation_overlay = AnnotationOverlay()
+        return self._annotation_overlay
+
+    def _apply_annotations(self, marks, duration_s: float = 8.0) -> bool:
+        try:
+            dur = max(0.5, min(60.0, float(duration_s)))
+        except Exception:
+            dur = 8.0
+        try:
+            ov = self._get_annotation_overlay()
+            shown = bool(ov.show_marks(marks, duration_s=dur))
+            self._annotations_active = shown
+        except Exception as e:
+            _debug(f"annotation overlay error: {e}")
+            self._annotations_active = False
+        return False
+
+    def _clear_annotations(self) -> bool:
+        try:
+            if self._annotation_overlay is not None:
+                self._annotation_overlay.clear()
+        except Exception:
+            pass
+        self._annotations_active = False
+        return False
 
     def _on_force_kill_clicked(self, *_args) -> None:
         """Hard-kill the whole assistant process tree immediately (SIGKILL)."""
@@ -2409,7 +2485,19 @@ class FloatingBox:
                 w.setsampwidth(2)
                 w.setframerate(16000)
                 w.writeframes(audio.tobytes())
-            if not self._cmd_queue.submit({"wav": path}):
+            busy_now = bool(self.busy)
+            try:
+                busy_now = bool(busy_now or self._cmd_queue.active() or self._cmd_queue.depth() > 0)
+            except Exception:
+                pass
+            barge_enabled = bool(settings_mod.get_path("barge_in", True))
+            if barge_enabled and busy_now:
+                t = threading.Thread(target=self._barge_in_worker, args=(path,),
+                                     daemon=True, name="panel-barge-in")
+                self._barge_threads = [th for th in self._barge_threads if th.is_alive()]
+                self._barge_threads.append(t)
+                t.start()
+            elif not self._cmd_queue.submit({"wav": path}):
                 self._wake_control("resume", "recording")
                 GLib.idle_add(lambda: (self._show_reply("Command queue is full; audio dropped."), False)[1])
                 return
@@ -2649,6 +2737,21 @@ class FloatingBox:
                         elif cmd == "force_kill":
                             kill_after_reply = True
                             resp = {"ok": True, "force_kill": True}
+                        elif cmd == "annotate":
+                            marks = req.get("marks")
+                            if marks is None:
+                                resp = {"ok": False, "error": "missing marks"}
+                            else:
+                                try:
+                                    dur = float(req.get("duration_s", 8.0))
+                                except Exception:
+                                    dur = 8.0
+                                GLib.idle_add(lambda m=marks, d=dur: (self._apply_annotations(m, d), False)[1])
+                                resp = {"ok": True, "queued": True,
+                                        "marks": len(marks) if isinstance(marks, list) else 1}
+                        elif cmd in ("clear_annotations", "clear_annotation"):
+                            GLib.idle_add(self._clear_annotations)
+                            resp = {"ok": True, "cleared": True}
                         elif cmd == "state":
                             st = "recording" if self.recording else ("busy" if self.busy else "idle")
                             try:
@@ -2660,6 +2763,7 @@ class FloatingBox:
                                     "busy": bool(self.busy), "queue": int(self._queue_depth),
                                     "tts_speaking": bool(self._tts_speaking),
                                     "move_mode": bool(self._move_mode),
+                                    "annotations_active": bool(self._annotations_active),
                                     "pos": [int(self._cur_ml), int(self._cur_mt)],
                                     "agent_session": agent_session}
                         else:
@@ -2770,6 +2874,13 @@ class FloatingBox:
                 _ca.close_persistent_session(delete=True)
             except Exception:
                 pass
+        try:
+            if self._annotation_overlay is not None:
+                self._annotation_overlay.shutdown()
+                self._annotation_overlay = None
+                self._annotations_active = False
+        except Exception:
+            pass
         try:
             if self._control_sock is not None:
                 self._control_sock.close()
