@@ -190,9 +190,17 @@ in-flight OpenCode vision child process.
 - **Wake/echo**: wake daemon listens when enabled; panel sends `pause` reasons `recording` and `tts`;
   daemon requires `patience_frames` (default 1) consecutive scores ≥ threshold (default 0.40) and cooldown; resumes when reasons clear.
 - **Barge-in while busy**: finalized audio captured while the command queue is active goes to a separate
-  `panel-barge-in` thread; STT is serialized by a module lock. Stop tokens → `cancel_current()` immediately
-  (+ UI stop/clear queue); force-kill tokens → `_on_force_kill_clicked()`; anything else → queue `{"text": ...}`
-  FIFO behind the active task (no second STT). Continuous listening rearms unless TTS owns the mic.
+  `panel-barge-in` thread; STT is serialized by a module lock. Wake-only utterances are dropped and leading
+  wake phrases stripped first. Stop tokens → `cancel_current()` immediately (+ UI stop/clear queue); force-kill
+  tokens → `_on_force_kill_clicked()`; anything else → queue `{"text": ...}` FIFO behind the active task (no
+  second STT). Identical pending queue items are coalesced; repeated voice app open/close results within 8s
+  are suppressed. Continuous listening rearms unless TTS owns the mic.
+- **Wake-only filtering / fuzzy app names**: `voice/wake_phrase.py` matches configured wake phrases plus
+  observed STT variants (Persian orthography folding, punctuation/prefix stripping) and returns silent
+  `wake_ignored` results (no memory/bubble/TTS). `orchestrator._find_app_mentions` also matches common TinyASR
+  app-name variants (e.g. «تبگرام»، «تلویام»، «تلگرم»، «براوزر»). A fresh imperative command supersedes a stale
+  pending agent clarification instead of being treated as its answer; short non-actionable noise goes to
+  chat/planner rather than the visual agent.
 - **Computer-use agent**: task → screenshot/model/action loop (bounded) → `done`/`ask`/limit/cancel;
   `ask` stores `PendingAgent` and the next user reply resumes the task with prior action history; typed new
   input interrupts an active agent (`interrupt_current`); kill switch is checked every step. The panel
@@ -218,7 +226,8 @@ in-flight OpenCode vision child process.
 | `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
 | `voice/stt.py` | Telegram TinyASR en-fa via audio.cpp (default, CPU ~0.3–0.5s), faster-whisper Persian turbo int8 fallback, serialized WAV transcription |
 | `voice/audio_capture.py` | `VADTracker` (webrtcvad + adaptive RMS), `microphone_probe` for doctor |
-| `voice/command_queue.py` | Bounded FIFO queue + single sequential worker, cancel pending, depth callbacks |
+| `voice/command_queue.py` | Bounded FIFO queue + single sequential worker, duplicate-pending coalescing, cancel pending, depth callbacks |
+| `voice/wake_phrase.py` | Configured wake-phrase aliases + STT mishearing normalization, `strip_wake_phrase`, `is_wake_only` (silent capture filtering) |
 | `voice/wake_daemon.py` | openWakeWord daemon, model selection, control socket, panel trigger/launch, patience/cooldown |
 | `voice/tts.py` | `TTSWorker` local offline speech: Piper English/Persian voice resolution (`fa_IR-amir-medium`, optional `en_US-lessac-medium`), script-aware `auto`/`fa`/`en` selection, `spd-say -l fa/en`/`espeak-ng` fallback, cancel/echo callbacks |
 | `voice/memory.py` | Shared conversation JSON history (last turns, backend-agnostic), clear, prompt formatting |

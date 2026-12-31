@@ -49,8 +49,15 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   `patience_frames` (2–3). Check `systemctl --user status voice-wake-word` and `/tmp/opencode/wake-daemon.log`
   for `wake detected`; control socket `wake.sock` supports `status`. Wake is paused while panel records/TTS
   speaks. Saying wake word with panel closed launches `scripts/launch_panel.sh --start-listening` (check
-  `/tmp/opencode/panel-launch.log`). While the panel is already open and continuous listening is on, spoken
-  wake phrases are transcribed as ordinary commands instead.
+  `/tmp/opencode/panel-launch.log`). While the panel is already open and continuous listening is on, the wake
+  phrase can also be captured by the recording; `voice/wake_phrase.py` recognizes common variants (e.g. TinyASR
+  output «هیجان نیست»، «حیجارویس»، «پیجابیس») and ignores wake-only captures silently, and strips a leading wake
+  phrase from commands like “Hey Jarvis, تلگرام رو ببند”.
+- **Mic clipping / misrecognition**: recent recordings peaking at 1.0 with several percent clipped samples can
+  hurt STT. Lower the microphone input gain (e.g. `alsamixer` or PipeWire `wpctl set-volume`), speak a bit
+  farther from the mic, and prefer clear Persian/English phrasing. STT variants such as «تبگرام»، «تلویام»،
+  «تلگرم» still match built-in app shortcuts (e.g. closing/opening Telegram). Short noise is sent to chat/planner
+  rather than the visual computer-use agent.
 
 ## Free-form computer-use agent (Skydive-style)
 
@@ -71,7 +78,10 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   actions/log start; action delay is only `agent.action_delay_s` 0.25s).
 - **Agent asks a question and waits**: only when an essential detail is genuinely missing (there is no
   confirmation/approval step; explicit commands run directly). Reply with the detail; the same task continues
-  with previous actions. «نه/لغو» cancels; pending ask expires after `agent.ask_timeout_s` (120s).
+  with previous actions. «نه/لغو» cancels; a new imperative command (e.g. «تلگرام رو ببند») supersedes/clears
+  the old pending clarification and runs normally; pending ask expires after `agent.ask_timeout_s` (120s).
+- **Repeated bubbled/duplicate commands**: identical pending queue items are coalesced, and repeated queued
+  voice open/close commands for the same phrase within 8s are suppressed (TinyASR may alternate «رو»/«و»).
 - **Agent stops at step limit (`AGENT_MAX_STEPS`)**: say «ادامه بده»/`continue` to resume with action history, or
   raise `agent.max_steps` (max 60). Check `actions`/audit `agent_action` entries in `logs/audit-*.jsonl` to see
   what it did.

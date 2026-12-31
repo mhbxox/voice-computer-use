@@ -2,8 +2,29 @@
 from __future__ import annotations
 
 import queue
+import re
 import threading
 from typing import Callable
+
+
+def _dedupe_key(item) -> tuple:
+    """Stable key used to coalesce identical pending commands."""
+    if isinstance(item, dict):
+        if item.get("wav"):
+            return ("wav", str(item.get("wav")))
+        if item.get("text") is not None:
+            text = str(item.get("text") or "").strip().lower()
+            text = re.sub(r"[\s.!؟?،؛;,]+", " ", text).strip()
+            return ("text", text)
+        return ("dict", repr(sorted((str(k), repr(v)) for k, v in item.items())))
+    if isinstance(item, str):
+        text = re.sub(r"[\s.!؟?،؛;,]+", " ", item.strip().lower()).strip()
+        return ("text", text)
+    try:
+        hash(item)
+        return ("obj", item)
+    except Exception:
+        return ("repr", repr(item))
 
 
 class CommandQueue:
@@ -18,6 +39,7 @@ class CommandQueue:
         self._current = None
         self._lock = threading.Lock()
         self._stopped = False
+        self._pending_keys: dict[tuple, int] = {}
 
     def _ensure_thread(self):
         if self._thread is not None and self._thread.is_alive():
@@ -30,12 +52,18 @@ class CommandQueue:
         with self._lock:
             if self._stopped:
                 return False
+            key = _dedupe_key(item)
+            if self._pending_keys.get(key, 0) > 0:
+                # Identical command already waiting: coalesce silently.
+                return True
             self._ensure_thread()
             try:
                 self._q.put_nowait(item)
                 ok = True
             except queue.Full:
                 ok = False
+            if ok:
+                self._pending_keys[key] = self._pending_keys.get(key, 0) + 1
             depth = self._q.qsize()
         if ok:
             self._notify(depth)
@@ -50,12 +78,24 @@ class CommandQueue:
         except Exception:
             pass
 
+    def _remove_pending_key_locked(self, item) -> None:
+        if item is None:
+            return
+        key = _dedupe_key(item)
+        n = self._pending_keys.get(key, 0) - 1
+        if n > 0:
+            self._pending_keys[key] = n
+        else:
+            self._pending_keys.pop(key, None)
+
     def _run(self):
         while True:
             item = self._q.get()
             if item is None:
                 self._q.task_done()
                 break
+            with self._lock:
+                self._remove_pending_key_locked(item)
             self._current = item
             self._notify()
             try:
@@ -76,15 +116,19 @@ class CommandQueue:
         with self._lock:
             while True:
                 try:
-                    self._q.get_nowait()
+                    item = self._q.get_nowait()
                     removed += 1
                 except queue.Empty:
                     break
                 else:
+                    if item is not None:
+                        self._remove_pending_key_locked(item)
                     try:
                         self._q.task_done()
                     except Exception:
                         pass
+            # Anything left (e.g. a stop sentinel) has no pending key.
+            self._pending_keys.clear()
         if removed:
             self._notify()
         return removed
@@ -98,6 +142,7 @@ class CommandQueue:
     def stop(self):
         with self._lock:
             self._stopped = True
+            self._pending_keys.clear()
             try:
                 self._q.put_nowait(None)
             except queue.Full:

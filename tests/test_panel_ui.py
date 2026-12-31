@@ -768,3 +768,68 @@ def test_finalize_frames_routes_to_barge_in_when_busy(monkeypatch, tmp_path):
             except OSError:
                 pass
         off.destroy()
+
+
+def test_execute_text_silent_wake_result_has_no_bubble(monkeypatch):
+    from voice_computer_use.voice import orchestrator as orch
+
+    fb, off, box = _make_box()
+    monkeypatch.setattr(fb.GLib, "idle_add", lambda fn, *a: (fn(*a), 0)[1])
+    monkeypatch.setattr(orch, "handle_text",
+                        lambda text, **kw: {"ok": True, "intent": "wake_ignored",
+                                            "silent": True, "reply": ""})
+    shown = []
+    monkeypatch.setattr(box, "_show_reply", lambda t: shown.append(t))
+    res = box._execute_text("هیجان نیست.")
+    assert res["intent"] == "wake_ignored"
+    assert shown == []
+    assert box.reply_holder.get_visible() is False
+    assert "Ready" in box.status.get_text()
+    off.destroy()
+
+
+def test_queue_worker_ignores_wake_only_and_strips_prefix(monkeypatch):
+    from voice_computer_use.voice import stt
+
+    fb, off, box = _make_box()
+    monkeypatch.setattr(fb.GLib, "idle_add", lambda fn, *a: (fn(*a), 0)[1])
+    ignored = []
+    monkeypatch.setattr(box, "_on_wake_ignored", lambda: ignored.append(True) or False)
+    executed = []
+    monkeypatch.setattr(box, "_execute_text", lambda text: (
+        executed.append(text) or {"ok": True, "intent": "app_close"}))
+
+    monkeypatch.setattr(stt, "transcribe_wav",
+                        lambda p: {"ok": True, "text": "هیجان نیست.", "latency_s": 0.1})
+    box._queue_worker({"wav": "/tmp/opencode/fake.wav"})
+    assert ignored == [True] and executed == []
+
+    monkeypatch.setattr(stt, "transcribe_wav",
+                        lambda p: {"ok": True, "text": "Hey Jarvis, تلگرام رو ببند.",
+                                   "latency_s": 0.1})
+    box._queue_worker({"wav": "/tmp/opencode/fake.wav"})
+    assert executed == ["تلگرام رو ببند."]
+
+    # Near-identical queued voice close (TinyASR can output «تلگرام و ببند») is suppressed.
+    monkeypatch.setattr(stt, "transcribe_wav",
+                        lambda p: {"ok": True, "text": "تلگرام و ببند.", "latency_s": 0.1})
+    box._queue_worker({"wav": "/tmp/opencode/fake.wav"})
+    assert executed == ["تلگرام رو ببند."]
+    off.destroy()
+
+
+def test_barge_in_ignores_wake_phrase_only(monkeypatch):
+    from voice_computer_use.voice import stt
+
+    fb, off, box = _make_box()
+    monkeypatch.setattr(fb.GLib, "idle_add", lambda fn, *a: (fn(*a), 0)[1])
+    monkeypatch.setattr(stt, "transcribe_wav",
+                        lambda p: {"ok": True, "text": "هیجان نیست", "latency_s": 0.1})
+
+    class _Q:
+        def submit(self, item):
+            raise AssertionError("wake-only barge-in must not queue")
+
+    box._cmd_queue = _Q()
+    box._barge_in_worker("/tmp/opencode/fake.wav")
+    off.destroy()

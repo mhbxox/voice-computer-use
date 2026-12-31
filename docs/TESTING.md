@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 322 passed
+# 355 passed
 ```
 
 The suite includes:
@@ -45,7 +45,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 322 passed). Benchmark/offline E2E commands:
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 355 passed). Benchmark/offline E2E commands:
 `PYTHONPATH=src .venv/bin/python scripts/e2e_fake.py` and `.venv/bin/python scripts/bench_agent.py --fake`
 (see [BENCHMARKS.md](BENCHMARKS.md)).
 

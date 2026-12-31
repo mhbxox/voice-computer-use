@@ -22,6 +22,7 @@ from voice_computer_use.execution import bridges
 from voice_computer_use.security import policy as pol
 from voice_computer_use.voice import memory as mem
 from voice_computer_use.voice import model_policy
+from voice_computer_use.voice import wake_phrase
 from voice_computer_use.voice.replies import R
 
 APP_DESKTOP = {
@@ -65,13 +66,65 @@ def _app_name(key: str | None = None, desktop_id: str | None = None) -> str:
 EFFORT_MAP = {"بالا": "high", "high": "high", "medium": "medium", "مدیوم": "medium",
               "low": "low", "پایین": "low", "max": "max", "مکس": "max",
               "auto": "auto", "اتوماتیک": "auto", "خودکار": "auto"}
-WAKE_MODEL_PHRASES = {
-    "hey_jarvis": ["hey_jarvis", "hey jarvis", "هی جارویس"],
-    "alexa": ["alexa", "الکسا"],
-    "hey_mycroft": ["hey_mycroft", "hey mycroft", "هی مایکرافت"],
-    "timer": ["timer", "تایمر"],
-    "weather": ["weather", "ودر"],
+WAKE_MODEL_PHRASES = wake_phrase.WAKE_MODEL_PHRASES
+
+# Extra app-name variants seen from Persian STT (TinyASR/Whisper) and common
+# typos.  Normalised to compact forms (spaces/ZWNJ dropped, Arabic/Persian
+# letters folded) when building the lookup below.
+_APP_CANONICAL_KEY = {
+    "ai.opencode.desktop.desktop": "opencode",
+    "md.obsidian.Obsidian.desktop": "obsidian",
+    "com.brave.Browser.desktop": "brave",
+    "org.telegram.desktop.desktop": "telegram",
+    "com.microsoft.VSCode.desktop": "vscode",
 }
+_APP_EXTRA_ALIASES = {
+    "ai.opencode.desktop.desktop": [
+        "opencode", "open code", "اوپن کد", "اوپنکد", "اپن کد", "اپنکد",
+        "اوپن‌کد", "open code desktop", "opencode desktop",
+    ],
+    "md.obsidian.Obsidian.desktop": [
+        "obsidian", "ابسیدین", "آبسیدین", "آپسیدین", "اپسیدین", "اوبسیدین",
+        "ابسیدی", "آبسیدی", "ابسدیان",
+    ],
+    "com.brave.Browser.desktop": [
+        "brave", "brave browser", "بریو", "براو", "براوزر", "بروزر", "مرورگر",
+        "مرورگر وب",
+    ],
+    "org.telegram.desktop.desktop": [
+        "telegram", "telgram", "telegarm", "telegeram", "تلگرام", "تلگرم",
+        "تلگروم", "تلگرا", "تلیگرام", "تله گرام", "تبگرام", "تلویام",
+        "تیلگرام", "تلگران", "تلگرامو",
+    ],
+    "com.microsoft.VSCode.desktop": [
+        "vscode", "vs code", "وی اس کد", "ویاسکد", "وی اسکد", "وی‌اس‌کد",
+        "visual studio code",
+    ],
+}
+_APP_ALIAS_INDEX: dict[str, tuple[str, str]] = {}
+for _key, _did in APP_DESKTOP.items():
+    _APP_ALIAS_INDEX.setdefault(wake_phrase.compact_text(_key), (_APP_CANONICAL_KEY[_did], _did))
+for _did, _aliases in _APP_EXTRA_ALIASES.items():
+    for _alias in _aliases:
+        _c = wake_phrase.compact_text(_alias)
+        if _c:
+            _APP_ALIAS_INDEX[_c] = (_APP_CANONICAL_KEY.get(_did, _alias), _did)
+
+
+def _app_candidate_forms(seg: str) -> list[str]:
+    c = wake_phrase.compact_text(seg)
+    if not c:
+        return []
+    forms = [c]
+    # Persian colloquial object markers attached to the app name:
+    # تلگرامو / تلگرامرو / تلگرامرا
+    if len(c) >= 6 and c.endswith("رو"):
+        forms.append(c[:-2])
+    if len(c) >= 6 and c.endswith("را"):
+        forms.append(c[:-2])
+    if len(c) >= 5 and c.endswith("و"):
+        forms.append(c[:-1])
+    return forms
 
 # ---------------------------------------------------------------- memory/state
 _PENDING_OVERRIDE: dict | None = None
@@ -320,6 +373,7 @@ def _extract(patterns, text, default=""):
 def _find_app_mentions(text: str) -> list[dict]:
     low = text.lower()
     spans: list[tuple[int, int, str, str]] = []
+    # 1) Exact substring matches (canonical names, both scripts).
     for key, did in sorted(APP_DESKTOP.items(), key=lambda kv: -len(kv[0])):
         kl = key.lower()
         start = 0
@@ -331,6 +385,29 @@ def _find_app_mentions(text: str) -> list[dict]:
             if not any(not (j <= s or i >= e) for s, e, _k, _d in spans):
                 spans.append((i, j, key, did))
             start = i + 1
+    # 2) STT variants / typos / attached Persian clitics matched per token n-gram.
+    toks = wake_phrase.token_matches(text)
+    for i in range(len(toks)):
+        hit = None
+        for n in (3, 2, 1):
+            if i + n > len(toks):
+                continue
+            seg = " ".join(t.group(0) for t in toks[i:i + n])
+            for form in _app_candidate_forms(seg):
+                found = _APP_ALIAS_INDEX.get(form)
+                if found:
+                    hit = (found, n)
+                    break
+            if hit:
+                break
+        if not hit:
+            continue
+        (ckey, did), n = hit
+        a = toks[i].start()
+        b = toks[i + n - 1].end()
+        if any(not (b <= s or a >= e) for s, e, _k, _d in spans):
+            continue
+        spans.append((a, b, ckey, did))
     spans.sort(key=lambda x: x[0])
     return [{"pos": i, "end": j, "key": k, "desktop_id": d} for i, j, k, d in spans]
 
@@ -1253,11 +1330,34 @@ def _execute_computer_agent(task: str, on_progress=None,
     return res
 
 
+_TASK_CUES = (
+    "اسکرین", "screenshot", "اسکرین‌شات", "کلیک", "تایپ", "پیام", "چت",
+    "گروه", "کانال", "فایل", "پوشه", "فولدر", "تب ", "صفحه", "پنجره",
+    "موس", "نشانگر", "کیبورد", "مرورگر", "تلگرام", "ابسیدین", "اوپن",
+    "برنامه", "سرچ", "جستجو", "اسکرول", "دانلود", "آپلود", "ایمیل", "عکس",
+    "فیلم", "ویدیو", "متن", "پیوست", "فرم", "دکمه", "منو", "لینک",
+    "browser", "window", "button", "folder", "file", "chat", "message",
+    "email", "download", "upload", "scroll", "form", "menu", "click", "type",
+)
+
+
 def _should_use_computer_agent(text: str) -> bool:
     clean = _clean_token(text)
     if clean in _BARE_REPLY_TOKENS:
         return False
-    return not (_looks_conversational(text) and not _looks_imperative(text))
+    if _looks_imperative(text):
+        return True
+    if _looks_conversational(text):
+        return False
+    # Short non-conversational noise (e.g. STT garbage) must not launch the
+    # slow visual agent.  Require at least two tokens plus a task/UI cue.
+    low = (text or "").lower()
+    tokens = [t for t in re.split(r"\s+", clean) if t]
+    if len(tokens) < 2:
+        return False
+    if _find_app_mentions(text):
+        return True
+    return any(cue in low for cue in _TASK_CUES)
 
 
 # ---------------------------------------------------------------- core handler
@@ -1680,22 +1780,24 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
         "پیام", "send", "message", "write", "type", "click", "search", "put ", "add ",
         "post", "reply", "play ", "submit"))
     if any(k in low for k in ("ببند", "بستن", "بسته کن", "close", "quit")) and not _close_task_words:
-        for key, did in APP_DESKTOP.items():
-            if key in low or key in text:
-                if not execute:
-                    return {"ok": True, "intent": "app_close", "desktop_id": did,
-                            "key": key, "dry_run": True}
-                _progress("acting")
-                r = bridges.close_app(did)
-                n = int(r.get("closed") or 0)
-                nm = _app_name(key, did)
-                if r.get("ok") and n > 0:
-                    reply = R("closed_one", key=nm) if n == 1 else R("closed_many", key=nm, n=n)
-                elif r.get("error_code") == "WINDOW_NOT_FOUND":
-                    reply = R("window_not_open", key=nm)
-                else:
-                    reply = R("close_failed", key=nm, code=r.get("error_code"))
-                return {**r, "intent": "app_close", "key": key, "reply": reply}
+        mentions = _find_app_mentions(text)
+        if mentions:
+            m = mentions[0]
+            key, did = m["key"], m["desktop_id"]
+            if not execute:
+                return {"ok": True, "intent": "app_close", "desktop_id": did,
+                        "key": key, "dry_run": True}
+            _progress("acting")
+            r = bridges.close_app(did)
+            n = int(r.get("closed") or 0)
+            nm = _app_name(key, did)
+            if r.get("ok") and n > 0:
+                reply = R("closed_one", key=nm) if n == 1 else R("closed_many", key=nm, n=n)
+            elif r.get("error_code") == "WINDOW_NOT_FOUND":
+                reply = R("window_not_open", key=nm)
+            else:
+                reply = R("close_failed", key=nm, code=r.get("error_code"))
+            return {**r, "intent": "app_close", "key": key, "reply": reply}
 
     # ---- 9) Open/focus app (only for a simple "open/focus this app" command) ----
     _open_words = any(k in low for k in (
@@ -1709,18 +1811,20 @@ def _handle_core(raw_text: str, execute: bool = True, allow_planner: bool = True
         "search", "delete", "remove", "put ", "add ", "post", "comment", "reply",
         "play ", "pause", "download", "upload", "fill", "submit"))
     if _open_words and not _task_words:
-        for key, did in APP_DESKTOP.items():
-            if key in low or key in text:
-                if not execute:
-                    return {"ok": True, "intent": "app_launch", "desktop_id": did, "key": key, "dry_run": True}
-                _progress("acting")
-                r = bridges.launch_app(did)
-                nm = _app_name(key, did)
-                if r.get("ok"):
-                    reply = R("activated", key=nm) if r.get("activated") else R("launched", key=nm)
-                else:
-                    reply = R("open_failed", key=nm, code=r.get("error_code"))
-                return {**r, "intent": "app_launch", "key": key, "reply": reply}
+        mentions = _find_app_mentions(text)
+        if mentions:
+            m = mentions[0]
+            key, did = m["key"], m["desktop_id"]
+            if not execute:
+                return {"ok": True, "intent": "app_launch", "desktop_id": did, "key": key, "dry_run": True}
+            _progress("acting")
+            r = bridges.launch_app(did)
+            nm = _app_name(key, did)
+            if r.get("ok"):
+                reply = R("activated", key=nm) if r.get("activated") else R("launched", key=nm)
+            else:
+                reply = R("open_failed", key=nm, code=r.get("error_code"))
+            return {**r, "intent": "app_launch", "key": key, "reply": reply}
 
     # ---- 10) General computer-use agent (Skydive-style free-form fallback) ----
     agent_enabled = bool(settings_mod.get_path("agent.enabled", True)) and os.environ.get("VOICE_AGENT", "1") != "0"
@@ -1769,6 +1873,16 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
     """Public entry: model override parsing, pending agent clarification, execution, memory."""
     global _PENDING_OVERRIDE
 
+    # 0) Wake phrase captured by continuous listening must stay silent and never
+    #    become a task (or consume a pending agent clarification).
+    wake_only = wake_phrase.is_wake_only(raw_text)
+    if wake_only:
+        return {"ok": True, "intent": "wake_ignored", "read_only": True,
+                "silent": True, "reply": "", "text": ""}
+    wake_matched, wake_rem = wake_phrase.strip_wake_phrase(raw_text)
+    if wake_matched and wake_rem:
+        raw_text = wake_rem
+
     normalized = txnorm.normalize(raw_text)
     pol.audit("orchestrator", "allowed", {"intent_preview": normalized[:80]})
     if pol.kill_active():
@@ -1777,24 +1891,30 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
     # 1) Pending computer-use agent clarification / max-steps continuation (no approval gating)
     if execute and has_pending_agent():
         pend = get_pending_agent() or {}
-        clear_pending_agent()
         if is_cancel_text(raw_text):
+            clear_pending_agent()
             reply = ("لغو شد." if any(k in raw_text for k in ("لغو", "نه", "خیر", "نکن", "بی‌خیال", "بیخیال"))
                      else "Cancelled.")
             res = {"ok": True, "intent": "agent_cancelled", "read_only": True, "reply": reply}
             mem.record_exchange(normalized, reply)
             return res
-        extra = pend.get("extra_context") or ""
-        extra = (extra + "\n" if extra else "") + f"User reply/clarification: {raw_text}"
-        res = _execute_computer_agent(
-            pend.get("task") or normalized, on_progress=on_progress,
-            model_override=pend.get("model_override"),
-            extra_context=extra, prior_actions=pend.get("actions") or [])
-        if pend.get("model_override") and res.get("intent") == "computer_agent":
-            res["reply"] = (res.get("reply") or "") + _model_note(pend.get("model_override"))
-        res["continued_from_ask"] = True
-        mem.record_exchange(normalized, res.get("reply") or "")
-        return res
+        # A fresh self-contained command (e.g. «تلگرام رو ببند») supersedes the
+        # old clarification instead of being treated as its answer.
+        if _looks_imperative(raw_text) and _clean_token(raw_text) not in _BARE_REPLY_TOKENS:
+            clear_pending_agent()
+        else:
+            clear_pending_agent()
+            extra = pend.get("extra_context") or ""
+            extra = (extra + "\n" if extra else "") + f"User reply/clarification: {raw_text}"
+            res = _execute_computer_agent(
+                pend.get("task") or normalized, on_progress=on_progress,
+                model_override=pend.get("model_override"),
+                extra_context=extra, prior_actions=pend.get("actions") or [])
+            if pend.get("model_override") and res.get("intent") == "computer_agent":
+                res["reply"] = (res.get("reply") or "") + _model_note(pend.get("model_override"))
+            res["continued_from_ask"] = True
+            mem.record_exchange(normalized, res.get("reply") or "")
+            return res
 
     # 2) Model default / temporary override parsing
     model_override = None

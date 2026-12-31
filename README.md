@@ -21,12 +21,17 @@ Replies can be spoken with offline English/Persian TTS.
   **F8** enters keyboard **move mode** (arrows/WASD, Shift = faster, Enter/Esc) because the mouse is captured
   inside games; position persists in `ui.panel_pos`. Voice/preset moves work too (e.g. «پنل رو ببر بالا راست»).
 - **Wake word**: offline `openWakeWord` daemon (`hey jarvis` default, selectable pretrained models:
-  `hey_jarvis`, `alexa`, `hey_mycroft`, `timer`, `weather`). If the panel is closed, wake opens it and starts
-  listening; if open, it starts listening. Pauses automatically while recording/TTS speaks.
+  `hey_jarvis`, `alexa`, `hey_mycroft`, `timer`, `weather`; tuned defaults `threshold=0.40`,
+  `patience_frames=1`). If the panel is closed, wake opens it and starts listening; if open, it starts
+  listening. Pauses automatically while recording/TTS speaks. Because continuous listening can also capture
+  the wake phrase itself, wake-only utterances (including STT mishearings such as «هیجان نیست») are ignored
+  silently, and a leading wake phrase is stripped before routing a real command.
 - **Hands-free voice**: VAD endpointing (trailing silence auto-stop, max duration, initial silence timeout),
   continuous listening with a bounded FIFO command queue executed sequentially while listening continues.
-  **Voice barge-in** while a task runs: say «وایسا»/«توقف»/`stop` to cancel immediately, «فورس کیل»/`force kill`
-  to hard-kill, or any other command to queue it as already-transcribed text for after the active task.
+  Identical pending commands are coalesced, and repeated queued voice open/close commands are suppressed to
+  avoid duplicate replies. **Voice barge-in** while a task runs: say «وایسا»/«توقف»/`stop` to cancel
+  immediately, «فورس کیل»/`force kill` to hard-kill, or any other command to queue it as already-transcribed
+  text for after the active task.
 - **Replies + offline TTS**: panel/command replies are English; Screen Help answers in Persian when asked in
   Persian and keeps English game terms. Optional TTS uses Piper voices (including Persian
   `fa_IR-amir-medium`, ~61 MB) with automatic Persian/English script selection, or `spd-say`/`espeak-ng`
@@ -241,10 +246,11 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 322 passed
+# 355 passed
 ```
 
-Tests cover VAD endpointing, FIFO queue bounds/ordering, English replies, conversation memory &
+Tests cover VAD endpointing, FIFO queue bounds/ordering/dedupe, wake-phrase variants/filtering, fuzzy
+Persian app-name variants, pending-agent supersession, English replies, conversation memory &
 cross-backend history, model policy allowlist, doctor JSON schema, voice mouse/keyboard dry-run & mocked
 execution, TTS worker + Persian Piper/fallback selection, wake-word model/trigger, panel settings/queue/TTS
 echo guard, clickable text entry, F8 keyboard move mode & persistence, direct execution with no
@@ -292,7 +298,7 @@ systemd/                    wake-word service template
 packaging/                  desktop entry template
 assets/icons/               voice-computer-use icon
 docs/                       setup, usage, architecture, security, benchmarks, testing, troubleshooting
-tests/                      pytest suite (322 tests)
+tests/                      pytest suite (355 tests)
 THIRD_PARTY_NOTICES.md      MIT attribution for adapted Freefall code/prompt guidance
 ```
 

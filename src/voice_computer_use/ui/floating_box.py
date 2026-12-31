@@ -1107,6 +1107,7 @@ class FloatingBox:
         self._annotation_overlay = None
         self._annotations_active = False
         self._barge_threads: list = []
+        self._last_voice_result: dict | None = None
         self._settings_suppress = False
         self._settings_mtime = settings_mod.settings_mtime()
         self._settings_tick = 0
@@ -2104,10 +2105,12 @@ class FloatingBox:
                     self.status.set_text(_bidi_label_text(p[:34])), False)[1])
 
         res: dict = {}
+        silent = False
         try:
             from voice_computer_use.voice.orchestrator import handle_text
             res = handle_text(text, execute=True, on_progress=_progress)
-            reply = res.get("reply") or str(res)[:300]
+            silent = bool(res.get("silent") or res.get("intent") == "wake_ignored")
+            reply = "" if silent else (res.get("reply") or str(res)[:300])
             ok = bool(res.get("ok"))
         except Exception as e:
             res = {"ok": False, "reply": f"Error: {e}", "intent": "error"}
@@ -2117,6 +2120,19 @@ class FloatingBox:
             self._cancel_queue_and_speech()
 
         def apply():
+            if silent:
+                # Wake-only capture: no bubble, no TTS, no conversation entry.
+                self.kill_btn.set_visible(False)
+                if not self.recording:
+                    self.stop_btn.set_visible(False)
+                    self.status.set_text(_bidi_label_text("Ready"))
+                    self._set_orb_state(ORB_WAITS)
+                else:
+                    self._set_orb_state(ORB_HEARING)
+                self._sync_dot()
+                self._refresh_brain_chip()
+                self._update_input_region()
+                return False
             self._show_reply(reply)
             self.kill_btn.set_visible(False)
             if not self.recording:
@@ -2134,7 +2150,7 @@ class FloatingBox:
             return False
 
         GLib.idle_add(apply)
-        if reply and settings_mod.get_path("tts.enabled", False):
+        if reply and not silent and settings_mod.get_path("tts.enabled", False):
             self._speak_reply(reply)
         return res
 
@@ -2163,6 +2179,15 @@ class FloatingBox:
         if not text:
             return
         try:
+            from voice_computer_use.voice import wake_phrase
+            if wake_phrase.is_wake_only(text):
+                return
+            matched, rem = wake_phrase.strip_wake_phrase(text)
+            if matched and rem:
+                text = rem
+        except Exception:
+            pass
+        try:
             from voice_computer_use.voice import orchestrator as orch
             if orch.is_force_kill_text(text):
                 _debug(f"barge-in force kill: {text!r}")
@@ -2181,9 +2206,24 @@ class FloatingBox:
         except Exception:
             pass
 
+    @staticmethod
+    def _voice_cmd_key(text: str) -> str:
+        raw = (text or "").lower().replace(".", " ").replace("!", " ").replace("؟", " ").replace("?", " ")
+        toks = [t for t in raw.split() if t not in ("رو", "را", "و")]
+        return " ".join(toks)
+
+    def _should_skip_duplicate_voice(self, text: str) -> bool:
+        last = self._last_voice_result
+        if not isinstance(last, dict):
+            return False
+        if time.monotonic() - float(last.get("ts") or 0.0) > 8.0:
+            return False
+        return last.get("key") == self._voice_cmd_key(text)
+
     def _queue_worker(self, item) -> None:
         if not isinstance(item, dict):
             return
+        from_voice = bool(item.get("wav") and not (item.get("text") or "").strip())
         text = (item.get("text") or "").strip()
         if not text and item.get("wav"):
             path = item["wav"]
@@ -2202,13 +2242,42 @@ class FloatingBox:
             if not text:
                 GLib.idle_add(self._on_no_transcript)
                 return
+            try:
+                from voice_computer_use.voice import wake_phrase
+                if wake_phrase.is_wake_only(text):
+                    _debug(f"wake-only utterance ignored: {text!r}")
+                    GLib.idle_add(self._on_wake_ignored)
+                    return
+                matched, rem = wake_phrase.strip_wake_phrase(text)
+                if matched and rem:
+                    text = rem
+            except Exception:
+                pass
         if not text:
+            return
+        if from_voice and self._should_skip_duplicate_voice(text):
+            _debug(f"duplicate queued voice command ignored: {text!r}")
             return
         GLib.idle_add(lambda t=text: (
             self.status.set_text(_bidi_label_text(f"📝 {t[:38]}")),
             self._set_orb_state(ORB_THINKING),
             self._sync_dot(), False)[-1])
-        self._execute_text(text)
+        res = self._execute_text(text)
+        if from_voice and isinstance(res, dict) and res.get("intent") in ("app_close", "app_launch"):
+            self._last_voice_result = {
+                "key": self._voice_cmd_key(text),
+                "ts": time.monotonic(),
+                "intent": res.get("intent"),
+                "ok": bool(res.get("ok")),
+            }
+
+    def _on_wake_ignored(self) -> bool:
+        if not self.recording:
+            self.stop_btn.set_visible(False)
+            self.status.set_text(_bidi_label_text("Ready"))
+            self._sync_dot()
+            self._set_orb_state(ORB_WAITS)
+        return False
 
     def _on_stt_error(self) -> bool:
         if not self.recording:
