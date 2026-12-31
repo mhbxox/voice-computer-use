@@ -15,7 +15,7 @@ if ! flock -n 9; then
   exit 0
 fi
 
-export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.opencode/bin:$HOME/.local/bin:/usr/local/bin:$PATH"
 
 # Also detect an existing terminal-launched voice-panel (does not hold the lock).
 # A closed panel that is still finishing an agent task in the background has

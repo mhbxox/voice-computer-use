@@ -13,7 +13,6 @@ import inspect
 import json
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -25,6 +24,7 @@ from voice_computer_use.security import agent_guard as guard
 from voice_computer_use.security import policy as pol
 from voice_computer_use.voice import memory as mem
 from voice_computer_use.voice import vision
+from voice_computer_use.voice.opencode_cli import find_opencode_exe
 from voice_computer_use.voice.streaming_json import ActionStreamParser
 
 _SESSION_LOCK = threading.RLock()
@@ -66,7 +66,7 @@ def _write_session_state(session_id: str) -> None:
 def _delete_opencode_session(session_id: str | None) -> bool:
     if not session_id:
         return False
-    exe = shutil.which("opencode")
+    exe = find_opencode_exe()
     if not exe:
         return False
     try:

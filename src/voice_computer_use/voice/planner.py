@@ -12,12 +12,13 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import httpx
+
+from voice_computer_use.voice.opencode_cli import find_opencode_exe
 
 CONFIG_PATH = Path(os.environ.get(
     "VOICE_PLANNER_CONFIG",
@@ -367,7 +368,7 @@ def _plan_opencode(text: str, cfg: dict, timeout: float | None = None,
     else:
         model = model or oc.get("model") or DEFAULT_CONFIG["opencode"]["model"]
         effort_val = effort or "low"
-    exe = shutil.which("opencode")
+    exe = find_opencode_exe()
     if not exe:
         return None
     prompt = (
@@ -432,7 +433,7 @@ def chat_reply(text: str, history: list[dict] | None = None,
     prompt = "\n".join(lines)
 
     if b == "opencode":
-        exe = shutil.which("opencode")
+        exe = find_opencode_exe()
         if exe:
             try:
                 from voice_computer_use.voice import model_policy

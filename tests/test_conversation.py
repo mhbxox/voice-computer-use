@@ -80,7 +80,7 @@ def test_chat_reply_local_and_opencode_share_history(tmp_path, monkeypatch):
         cmds.append(cmd)
         return R()
 
-    monkeypatch.setattr(planner.shutil, "which", lambda name: "/usr/bin/opencode")
+    monkeypatch.setattr(planner, "find_opencode_exe", lambda: "/usr/bin/opencode")
     monkeypatch.setattr(planner.subprocess, "run", fake_run)
     res2 = planner.chat_reply("سوال بعدی", history=hist)
     assert res2["ok"] and res2["text"] == "opencode reply" and res2["backend"] == "opencode"

@@ -46,9 +46,14 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
 - **A request didn't run / old "I didn't catch a command" reply**: enable `agent.enabled` (default true) with
   «عامل کامپیوتر رو روشن کن» / `computer agent on`; ensure `VOICE_AGENT` and `VOICE_PLANNER` env are not `0`.
   Built-in shortcut rules are only fast paths now; any unmatched non-chat request goes to the agent.
-- **`AGENT_DISABLED` / `AGENT_MODEL` errors (`OPENCODE_NOT_FOUND`, `VISION_CLI_ERROR`, `VISION_TIMEOUT`)**: agent
-  uses the same OpenCode CLI/vision models as Screen Help; verify `opencode models | grep -E 'deepseek|muse'`
-  and auth. First call can take several seconds (`agent.model_timeout_s` default 120s). Speed tips: keep
+- **`AGENT_DISABLED` / `AGENT_MODEL` errors (`OPENCODE_NOT_FOUND`, `VISION_CLI_ERROR`, `VISION_TIMEOUT`, `VISION_EMPTY`)**:
+  agent uses the same OpenCode CLI/vision models as Screen Help; verify `opencode models | grep -E 'deepseek|muse'`
+  and auth. If every task fails immediately with `VISION_EMPTY`, the process may be picking up the wrong
+  `opencode` binary from a minimal GUI PATH (e.g. `/usr/bin/opencode` = `opencode-rune`, which exits 0 with empty
+  output). The assistant resolves `VOICE_OPENCODE_BIN` / `OPENCODE_BIN`, then `~/.opencode/bin/opencode`,
+  `~/.local/bin/opencode`, and `scripts/launch_panel.sh` prepends `~/.opencode/bin` to PATH. Check which binary
+  answers with `opencode --version` (must be the OpenCode CLI, not `opencode-rune`). First call can take several
+  seconds (`agent.model_timeout_s` default 120s). Speed tips: keep
   `agent.effort=low` (default), keep batching enabled (`agent.max_batch_actions` default 6) and `agent.model`
   on the faster model; batching + persistent sessions cut typical tasks from ~50s to 1–2 vision calls. Inspect
   why a run was slow via timestamps of `agent_action` lines in `logs/audit-*.jsonl` (model time = gap between

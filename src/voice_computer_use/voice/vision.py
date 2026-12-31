@@ -5,7 +5,6 @@ import json
 import os
 import re
 import selectors
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -15,6 +14,7 @@ from pathlib import Path
 
 from voice_computer_use.voice import model_policy
 from voice_computer_use.voice import planner
+from voice_computer_use.voice.opencode_cli import find_opencode_exe
 
 _PERSIAN_RE = re.compile(r"[\u0600-\u06FF]")
 _ACTIVE_PROCS: set = set()
@@ -359,7 +359,7 @@ def _run_opencode(prompt: str, image_path: str | Path, model=None, effort=None,
                   timeout: float = 120.0, cancel_event=None,
                   session_id: str | None = None, title: str | None = None,
                   on_text=None) -> dict:
-    exe = shutil.which("opencode")
+    exe = find_opencode_exe()
     if not exe:
         return {"ok": False, "error_code": "OPENCODE_NOT_FOUND"}
     resolved = model_policy.resolve_task_model(model, effort, prompt)
