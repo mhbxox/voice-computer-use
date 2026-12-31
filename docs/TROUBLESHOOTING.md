@@ -189,7 +189,10 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   `opencode-go/deepseek-v4.1-flash` and `opencode-go/muse-ember-1.1`. Ensure authenticated/entitled
   `opencode-go` access. DeepSeek Pro is rejected by design.
 - **First OpenCode call slow**: CLI/agent startup can take several seconds; planner/chat timeout defaults 60s.
-- **Brain unavailable or behaving oddly**: in `brain.mode="llm"` the brain falls back to the legacy engine automatically when the OpenCode call fails. Force legacy with `VOICE_BRAIN_MODE=legacy` or `"brain": {"mode": "legacy"}` in assistant.json. Long-term memory is `~/.local/state/voice-computer-use/longterm_memory.json` — delete it (or say «حافظه بلندمدت رو پاک کن» via memory tools) to forget everything.
+- **Brain unavailable or behaving oddly**: in `brain.mode="llm"` the brain falls back to the legacy engine automatically when the OpenCode call fails — except after a brain **timeout** (no second legacy run is stacked on top). Force legacy with `VOICE_BRAIN_MODE=legacy` or `"brain": {"mode": "legacy"}` in assistant.json. Long-term memory is `~/.local/state/voice-computer-use/longterm_memory.json` — delete it (or say «حافظه بلندمدت رو پاک کن» via memory tools) to forget everything.
+- **Panel/settings voice commands** («پنل رو ببند», «خودت رو ببند», «تنظیمات رو نشون بده», «صدا رو روشن کن») are deterministic infrastructure: they bypass the brain and run in the legacy parser, so they work even if the model is unreachable.
+- **Brain session**: the brain uses its own rotating OpenCode session (`ses_brain_*`, «دستیار صوتی - مغز»), separate from the visual agent's «دستیار صوتی» session; it rotates every 40 model calls. Stop interrupts an in-flight brain/vision call immediately.
+- **`write_file` tool denied (`PATH_NOT_ALLOWED`)**: model-driven file writes are restricted to your home directory and `/tmp`; system dirs and `~/.config`, `~/.ssh`, `~/.gnupg` are always denied.
 - **Wrong model/effort**: Settings → OpenCode card, or voice «مدل دیفالت رو بذار روی میوز» / «افورت دیفالت رو
   بذار روی high»; temporary override «این تسک رو با دیپ‌سیک روی افورت high انجام بده» reverts automatically.
   Use `python -m voice_computer_use.voice.model_policy` info via `voice-doctor` or inspect `assistant.json`.

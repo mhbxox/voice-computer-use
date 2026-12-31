@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import threading
+import time
 
 from voice_computer_use.voice.planner import _extract_opencode_text, _parse_json_object
 
@@ -188,7 +190,8 @@ def _app_hints() -> str:
     return ", ".join(parts)[:400]
 
 
-def build_context(raw_text, *, task=None, observations=None, history_turns=2) -> str:
+def build_context(raw_text, *, task=None, observations=None, history_turns=2,
+                  previous_task=None) -> str:
     sections: list[str] = []
     # active + open windows
     try:
@@ -272,6 +275,34 @@ def build_context(raw_text, *, task=None, observations=None, history_turns=2) ->
                 sections.append("Task interpretation: " + _trunc(task.get("interpretation"), 200))
         except Exception:
             pass
+    # previous task still waiting for the user's reply (continuation)
+    if previous_task is not None:
+        try:
+            tm = _load_module("voice_computer_use.voice.task_manager")
+            mgr = getattr(tm, "manager", tm) if tm is not None else None
+            prev_obj = previous_task
+            if isinstance(previous_task, dict) and previous_task.get("id") and mgr is not None \
+                    and hasattr(mgr, "get"):
+                fetched = mgr.get(previous_task["id"])
+                if fetched is not None:
+                    prev_obj = fetched
+            txt = ""
+            if mgr is not None and hasattr(mgr, "format_for_prompt"):
+                txt = mgr.format_for_prompt(prev_obj)
+            if not txt and isinstance(prev_obj, dict):
+                bits = []
+                if prev_obj.get("raw_text"):
+                    bits.append("User request: " + _trunc(prev_obj.get("raw_text"), 300))
+                if prev_obj.get("pending_question"):
+                    bits.append("Pending question: " + _trunc(prev_obj.get("pending_question"), 300))
+                txt = "\n".join(bits)
+            if txt:
+                sections.append(
+                    "Previous task awaiting the user's reply:\n" + _trunc(txt, 900) + "\n"
+                    "The new user text may be the answer to its pending question, a correction, "
+                    "or a completely new task — decide from context.")
+        except Exception:
+            pass
     # app catalogue hint (one line)
     try:
         hints = _app_hints()
@@ -299,14 +330,18 @@ Reply ONLY with a single JSON object: {"reply": "...", "tool_calls": [...]}.
 - Do NOT invent tool names; use only the catalogue.
 - If essential information is truly missing, ask ONE short question in reply and set "ask": true
   and use empty tool_calls.
+- If the context shows a previous task awaiting a reply, the new user text may be its
+  answer, a correction to it, or a completely new task; infer which and act accordingly
+  (finish the old task when it is answered).
 - Never mention error codes or tool names to the user in reply.
 - Do not use markdown fences; output only the JSON object."""
 
 
-def build_prompt(raw_text, *, task=None, observations=None, round_no=0) -> str:
+def build_prompt(raw_text, *, task=None, observations=None, round_no=0,
+                 previous_task=None) -> str:
     parts = [_INSTRUCTIONS]
     try:
-        ctx = build_context(raw_text, task=task)
+        ctx = build_context(raw_text, task=task, previous_task=previous_task)
     except Exception:
         ctx = ""
     if ctx:
@@ -332,7 +367,10 @@ def build_prompt(raw_text, *, task=None, observations=None, round_no=0) -> str:
 
 
 # --------------------------------------------------------------- model call
-def _call_opencode(prompt, *, model=None, effort=None, timeout=60.0, task_text="") -> dict:
+def _call_opencode(prompt, *, model=None, effort=None, timeout=60.0, task_text="",
+                   cancel_event=None) -> dict:
+    """Call OpenCode with real cancellation: Stop/kill switch SIGKILLs the child
+    process group immediately instead of waiting for the model call to finish."""
     try:
         from voice_computer_use.voice.opencode_cli import find_opencode_exe
         exe = find_opencode_exe()
@@ -353,26 +391,106 @@ def _call_opencode(prompt, *, model=None, effort=None, timeout=60.0, task_text="
     cmd = [exe, "run", "--format", "json"]
     if model_id:
         cmd += ["--model", f"{model_id}#{eff}" if eff else str(model_id)]
+    brain_session = None
     try:
         from voice_computer_use.voice import computer_agent
-        cmd += ["--session", computer_agent.get_or_create_session_id(),
-                "--title", computer_agent.SESSION_TITLE]
+        # Brain uses its OWN rotating session so the 5KB tool catalogue per
+        # round does not bloat the visual agent's lifetime session.
+        getter = getattr(computer_agent, "get_or_create_brain_session_id", None) \
+            or computer_agent.get_or_create_session_id
+        brain_session = getter()
+        cmd += ["--session", brain_session,
+                "--title", getattr(computer_agent, "BRAIN_SESSION_TITLE",
+                                   computer_agent.SESSION_TITLE)]
     except Exception:
         pass
     cmd.append(prompt)
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=float(timeout or 60.0))
-    except subprocess.TimeoutExpired as e:
-        return {"ok": False, "error_code": "BRAIN_TIMEOUT", "detail": str(e)[:300], "model": display}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error_code": "BRAIN_CALL_FAILED", "detail": str(e)[:300], "model": display}
-    if r.returncode != 0:
-        return {"ok": False, "error_code": "BRAIN_CALL_FAILED",
-                "detail": (r.stderr or r.stdout or "")[-500:], "model": display}
-    try:
-        text = _extract_opencode_text(r.stdout or "")
+        timeout_s = float(timeout or 60.0)
     except Exception:
-        text = r.stdout or ""
+        timeout_s = 60.0
+    proc = None
+    out, err_text = "", ""
+    cancelled: str | None = None
+    timed_out = False
+    try:
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, start_new_session=True)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error_code": "BRAIN_CALL_FAILED",
+                    "detail": str(e)[:300], "model": display}
+        try:
+            from voice_computer_use.voice import vision as _vision
+            _vision._register_proc(proc)
+        except Exception:
+            pass
+
+        def _kill_proc_tree():
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+                return
+            except Exception:
+                pass
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                out, err_text = proc.communicate(timeout=0.15)
+                break
+            except subprocess.TimeoutExpired:
+                code = _cancel_code(cancel_event)
+                if code:
+                    cancelled = code
+                    _kill_proc_tree()
+                    try:
+                        out, err_text = proc.communicate(timeout=5)
+                    except Exception:
+                        out, err_text = out or "", err_text or ""
+                    break
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    _kill_proc_tree()
+                    try:
+                        out, err_text = proc.communicate(timeout=5)
+                    except Exception:
+                        out, err_text = out or "", err_text or ""
+                    break
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error_code": "BRAIN_CALL_FAILED",
+                        "detail": str(e)[:300], "model": display}
+    finally:
+        if proc is not None:
+            try:
+                from voice_computer_use.voice import vision as _vision
+                _vision._unregister_proc(proc)
+            except Exception:
+                pass
+            try:
+                computer_agent.note_brain_session_call()
+            except Exception:
+                pass
+    if cancelled:
+        if cancelled == "KILL_SWITCH_ACTIVE":
+            return {"ok": False, "error_code": "BRAIN_CANCELLED",
+                    "detail": "kill switch active", "model": display}
+        return {"ok": False, "error_code": "BRAIN_CANCELLED",
+                "detail": "cancelled by user", "model": display}
+    if timed_out:
+        return {"ok": False, "error_code": "BRAIN_TIMEOUT",
+                "detail": f"no response within {timeout_s:.0f}s", "model": display}
+    rc = proc.returncode if proc is not None else -1
+    if rc != 0:
+        return {"ok": False, "error_code": "BRAIN_CALL_FAILED",
+                "detail": (err_text or out or "")[-500:], "model": display}
+    try:
+        text = _extract_opencode_text(out or "")
+    except Exception:
+        text = out or ""
     if not (text or "").strip():
         return {"ok": False, "error_code": "BRAIN_EMPTY", "detail": "empty model output", "model": display}
     return {"ok": True, "text": text, "model": display}
@@ -522,6 +640,19 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
 
     try:
         mgr = _manager(task_manager_obj)
+        # Previous task still waiting for the user's reply: capture BEFORE
+        # create() points the manager's active id at the new task. It is
+        # injected into the prompt so the model can treat this utterance as
+        # its answer/correction or as a brand-new task.
+        prev_task = None
+        prev_task_id = ""
+        if mgr is not None:
+            cand = _mgr_call(mgr, "active")
+            cstate = cand.get("state") if isinstance(cand, dict) else getattr(cand, "state", None)
+            if cand is not None and cstate == "waiting_user":
+                prev_task = cand
+                prev_task_id = str((cand.get("id") if isinstance(cand, dict)
+                                    else getattr(cand, "id", "")) or "")
         created = _mgr_call(mgr, "create", raw_text, model=(ov_model or "")) if mgr is not None else None
         # create() signature on some impls may be create(text) only: retry handled by _mgr_call swallow;
         # if it returned None and mgr exists, try positional-only form.
@@ -531,6 +662,17 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
         if task_id and isinstance(task, dict) and "id" not in task:
             task = dict(task, id=task_id)
         _mgr_call(mgr, "update", task_id, state="understanding") if task_id else None
+
+        def _resolve_prev(kind, reply_text=""):
+            """Close out the previous waiting task once this utterance's fate
+            is known: answered -> complete it; replaced by a new question ->
+            cancel it. Failures/cancels leave it waiting."""
+            if not prev_task_id or prev_task_id == task_id:
+                return
+            if kind == "done":
+                _mgr_call(mgr, "complete", prev_task_id, reply_text)
+            elif kind == "asked":
+                _mgr_call(mgr, "cancel", prev_task_id)
 
         # immediate cancel check before any model spend
         code = _cancel_code(cancel_event)
@@ -555,7 +697,8 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
             else:
                 effort = str(_setting("brain.continuation_effort", "low") or "low")
 
-            prompt = build_prompt(raw_text, task=task, observations=observations, round_no=round_no)
+            prompt = build_prompt(raw_text, task=task, observations=observations,
+                                  round_no=round_no, previous_task=prev_task)
 
             def _invoke(p):
                 if MODEL_CALLER is not None:
@@ -569,7 +712,8 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
                         return out
                     return {"ok": False, "error_code": "BRAIN_CALL_FAILED", "detail": "bad caller result"}
                 return _call_opencode(p, model=ov_model, effort=effort,
-                                      timeout=eff_timeout, task_text=raw_text)
+                                      timeout=eff_timeout, task_text=raw_text,
+                                      cancel_event=cancel_event)
 
             call = _invoke(prompt)
             if isinstance(call, dict) and call.get("model"):
@@ -579,6 +723,12 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
                 detail = (call.get("detail") if isinstance(call, dict) else "") or ""
                 _mgr_call(mgr, "append_history", task_id,
                           {"round": round_no, "error_code": err, "detail": str(detail)[:300]}) if task_id else None
+                if err == "BRAIN_CANCELLED":
+                    _mgr_call(mgr, "cancel", task_id) if task_id else None
+                    return _result(ok=False, reply=_human_cancel_reply(raw_text), task_id=task_id,
+                                   state="cancelled", tool_calls=executed,
+                                   observations=observations, model=last_model,
+                                   error_code="CANCELLED")
                 reply = _human_error_reply(raw_text)
                 _mgr_call(mgr, "fail", task_id, err, reply) if task_id else None
                 return _result(ok=False, reply=reply, task_id=task_id, state="failed",
@@ -601,6 +751,12 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
                     err = "BRAIN_PARSE_FAILED"
                     if isinstance(call2, dict) and not call2.get("ok"):
                         err = call2.get("error_code") or err
+                    if err == "BRAIN_CANCELLED":
+                        _mgr_call(mgr, "cancel", task_id) if task_id else None
+                        return _result(ok=False, reply=_human_cancel_reply(raw_text),
+                                       task_id=task_id, state="cancelled",
+                                       tool_calls=executed, observations=observations,
+                                       model=last_model, error_code="CANCELLED")
                     reply = _human_error_reply(raw_text)
                     _mgr_call(mgr, "fail", task_id, err, reply) if task_id else None
                     return _result(ok=False, reply=reply, task_id=task_id, state="failed",
@@ -647,11 +803,13 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
                 reply_is_question = ("?" in final_reply) or ("؟" in final_reply)
                 is_ask = bool(parsed.get("ask")) or (not executed and not raw_is_question and reply_is_question)
                 if is_ask:
+                    _resolve_prev("asked")
                     _mgr_call(mgr, "set_pending", task_id, final_reply) if task_id else None
                     _mgr_call(mgr, "update", task_id, state="waiting_user") if task_id else None
                     return _result(ok=True, reply=final_reply, task_id=task_id, state="waiting_user",
                                    tool_calls=executed, observations=observations, model=last_model,
                                    asked=True)
+                _resolve_prev("done", final_reply)
                 _mgr_call(mgr, "complete", task_id, final_reply) if task_id else None
                 return _result(ok=True, reply=final_reply, task_id=task_id, state="done",
                                tool_calls=executed, observations=observations, model=last_model,
@@ -702,6 +860,7 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
                     # asking is not an error: use a short generic question fallback in user's lang
                     if not (obs.get("reply") or obs.get("question")):
                         q = "می‌خوای کدوم رو انتخاب کنم؟" if _is_persian(raw_text) else "Which one should I choose?"
+                    _resolve_prev("asked")
                     _mgr_call(mgr, "set_pending", task_id, q) if task_id else None
                     _mgr_call(mgr, "update", task_id, state="waiting_user") if task_id else None
                     return _result(ok=True, reply=str(q), task_id=task_id, state="waiting_user",
@@ -722,6 +881,7 @@ def run_brain_loop(raw_text, *, execute=True, on_progress=None, model_override=N
         all_ok = bool(observations) and all(o.get("ok") for o in observations if isinstance(o, dict))
         if all_ok:
             final_reply = last_reply or _human_done_reply(raw_text)
+            _resolve_prev("done", final_reply)
             _mgr_call(mgr, "complete", task_id, final_reply) if task_id else None
             return _result(ok=True, reply=final_reply, task_id=task_id, state="done",
                            tool_calls=executed, observations=observations, model=last_model,

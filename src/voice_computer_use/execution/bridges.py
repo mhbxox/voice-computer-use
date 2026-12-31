@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -35,8 +37,30 @@ def create_obsidian_note(vault_path: str, folder: str, title: str, content_md: s
     return {"ok": True, "file_path": str(dest), "opened": opened}
 
 
+def _write_file_allowed(dest: Path) -> bool:
+    """Model-driven writes stay inside the user's home (or /tmp). System dirs
+    and credential/config stores are always denied — screen text must never
+    be able to talk the model into overwriting them."""
+    try:
+        resolved = dest.resolve()
+    except Exception:
+        return False
+    home = Path.home().resolve()
+    allowed_roots = [home, Path("/tmp").resolve()]
+    denied_roots = [
+        home / ".config", home / ".ssh", home / ".gnupg", home / ".local" / "share" / "keyrings",
+        Path("/etc"), Path("/usr"), Path("/boot"), Path("/sys"), Path("/proc"),
+        Path("/var"), Path("/bin"), Path("/sbin"), Path("/lib"),
+    ]
+    if any(resolved == d or d in resolved.parents for d in denied_roots):
+        return False
+    return any(resolved == r or r in resolved.parents for r in allowed_roots)
+
+
 def write_file(path: str, content: str, overwrite: bool = False) -> dict:
     dest = Path(path).expanduser()
+    if not _write_file_allowed(dest):
+        return {"ok": False, "error_code": "PATH_NOT_ALLOWED", "path": str(dest)}
     if dest.exists() and not overwrite:
         return {"ok": False, "error_code": "ALREADY_EXISTS", "path": str(dest)}
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -51,7 +75,8 @@ ALLOWED_OPENCODE_MODELS = {
 
 
 def send_opencode_prompt(prompt: str, model: str | None = None, effort: str | None = None,
-                         workdir: str | None = None, timeout_seconds: int = 600) -> dict:
+                         workdir: str | None = None, timeout_seconds: int = 600,
+                         cancel_event=None) -> dict:
     if model and "deepseek" in str(model).lower() and "pro" in str(model).lower():
         return {"ok": False, "error_code": "MODEL_NOT_ALLOWED", "model": model}
     if model and model not in ALLOWED_OPENCODE_MODELS:
@@ -67,12 +92,79 @@ def send_opencode_prompt(prompt: str, model: str | None = None, effort: str | No
         cmd += ["--model", f"{model}#{effort}" if effort else model]
     cmd.append(prompt)
     try:
-        r = subprocess.run(cmd, cwd=workdir or None, capture_output=True, text=True, timeout=timeout_seconds)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error_code": "TIMEOUT"}
-    return {"ok": r.returncode == 0, "returncode": r.returncode,
-            "response_preview": (r.stdout or "").strip()[:2000],
-            "stderr_tail": (r.stderr or "")[-500:]}
+        timeout_s = float(timeout_seconds or 600)
+    except Exception:
+        timeout_s = 600.0
+    try:
+        proc = subprocess.Popen(cmd, cwd=workdir or None, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+    except OSError as e:
+        return {"ok": False, "error_code": "OPENCODE_PROMPT_FAILED", "detail": str(e)[:300]}
+    out, err_text = "", ""
+    cancelled = False
+    timed_out = False
+
+    def _kill_tree():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except Exception:
+            pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            out, err_text = proc.communicate(timeout=0.15)
+            break
+        except subprocess.TimeoutExpired:
+            if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
+                cancelled = True
+                _kill_tree()
+                try:
+                    out, err_text = proc.communicate(timeout=5)
+                except Exception:
+                    out, err_text = out or "", err_text or ""
+                break
+            try:
+                from voice_computer_use.security import policy as _pol
+                kill_on = _pol.kill_active()
+            except Exception:
+                kill_on = False
+            if kill_on:
+                cancelled = True
+                _kill_tree()
+                try:
+                    out, err_text = proc.communicate(timeout=5)
+                except Exception:
+                    out, err_text = out or "", err_text or ""
+                break
+            if time.monotonic() > deadline:
+                timed_out = True
+                _kill_tree()
+                try:
+                    out, err_text = proc.communicate(timeout=5)
+                except Exception:
+                    out, err_text = out or "", err_text or ""
+                break
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error_code": "OPENCODE_PROMPT_FAILED", "detail": str(e)[:300]}
+    if cancelled:
+        if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
+            code = "CANCELLED"
+        else:
+            code = "KILL_SWITCH_ACTIVE"
+        return {"ok": False, "error_code": code, "returncode": proc.returncode,
+                "response_preview": (out or "").strip()[:2000],
+                "stderr_tail": (err_text or "")[-500:]}
+    if timed_out:
+        return {"ok": False, "error_code": "TIMEOUT", "returncode": proc.returncode}
+    return {"ok": proc.returncode == 0, "returncode": proc.returncode,
+            "response_preview": (out or "").strip()[:2000],
+            "stderr_tail": (err_text or "")[-500:]}
 
 
 def open_url(url: str) -> dict:

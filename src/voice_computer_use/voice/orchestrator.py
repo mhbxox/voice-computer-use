@@ -566,8 +566,14 @@ def _parse_settings_command(text: str) -> dict | None:
     on = any(k in low for k in (" turn on", "enable", " on", "روشن", "فعال کن", "فعالش"))
     off = any(k in low for k in ("turn off", "disable", " off", "خاموش", "غیرفعال", "غیر فعال"))
     if on == off:
-        # natural "روشنش کن"/"خاموشش کن" handled above; else no toggle
+        # natural "روشنش کن"/"خاموشش کن" handled above; else no toggle.
+        # A plain settings-status query ("تنظیمات رو نشون بده") has no on/off
+        # word, so it must fall through to the status check below instead of
+        # returning None here.
         if not (on or off):
+            if any(k in low for k in ("settings", "تنظیمات")) and any(
+                    k in low for k in ("show", "status", "نشون", "بگو", "چیه")):
+                return {"action": "status"}
             return None
     value = bool(on)
     targets = [
@@ -1370,6 +1376,19 @@ def _execute_brain(task: str, on_progress=None,
     return res
 
 
+def _is_infrastructure_command(text: str) -> bool:
+    """Panel self/settings commands are deterministic infrastructure, not task
+    semantics: they bypass the LLM brain entirely (the brain has no tools for
+    them) and go straight to the legacy parser in _handle_core."""
+    try:
+        return bool(_parse_settings_command(text)
+                    or _parse_panel_move_command(text)
+                    or _parse_panel_control_command(text)
+                    or _parse_default_model_command(text))
+    except Exception:
+        return False
+
+
 def _should_use_computer_agent(text: str) -> bool:
     clean = _clean_token(text)
     if clean in _BARE_REPLY_TOKENS:
@@ -1979,12 +1998,17 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
             core_text = clean or normalized
 
     # 3) Normal execution — commands run immediately (no preview/approval step)
-    if execute and _brain_mode == "llm":
+    # Panel/settings infrastructure commands bypass the brain: the model has
+    # no tools for them and must never "answer about" closing the panel
+    # instead of doing it. Everything else is LLM-first in brain mode.
+    if execute and _brain_mode == "llm" and not _is_infrastructure_command(core_text):
         res = _execute_brain(core_text, on_progress=on_progress,
                              model_override=model_override)
+        # NOTE: BRAIN_TIMEOUT deliberately NOT in the fallback set — the brain
+        # already burned its timeout; running planner/agent afterwards would
+        # stack another minutes-long wait on top of the failure.
         if (res.get("error_code") in ("BRAIN_UNAVAILABLE", "BRAIN_CALL_FAILED",
-                                      "BRAIN_PARSE_FAILED", "BRAIN_EMPTY",
-                                      "BRAIN_TIMEOUT")
+                                      "BRAIN_PARSE_FAILED", "BRAIN_EMPTY")
                 and not res.get("tool_calls")):
             # Brain never ran: self-recover through the legacy engine.
             res = _handle_core(core_text, execute=execute, allow_planner=allow_planner,

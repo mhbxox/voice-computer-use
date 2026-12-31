@@ -236,7 +236,20 @@ def _h_write_file(args, cancel_event=None, progress=None):
 
 def _h_opencode_prompt(args, cancel_event=None, progress=None):
     from voice_computer_use.execution import bridges
-    return bridges.send_opencode_prompt(args.get("prompt"), model=args.get("model"), effort=args.get("effort"))
+    try:
+        timeout_s = int(args.get("timeout_seconds") or args.get("timeout_s") or 120)
+    except Exception:
+        timeout_s = 120
+    timeout_s = max(5, min(300, timeout_s))
+    try:
+        return bridges.send_opencode_prompt(args.get("prompt"), model=args.get("model"),
+                                            effort=args.get("effort"),
+                                            timeout_seconds=timeout_s,
+                                            cancel_event=cancel_event)
+    except TypeError:
+        # tolerate older/test doubles with the pre-cancel signature
+        return bridges.send_opencode_prompt(args.get("prompt"), model=args.get("model"),
+                                            effort=args.get("effort"))
 
 
 def _h_mouse_move(args, cancel_event=None, progress=None):
@@ -358,8 +371,23 @@ def _h_observe_screen(args, cancel_event=None, progress=None):
         height = int(cap.get("height") or 0)
     except Exception:
         width, height = 0, 0
-    r = vision.analyze_screen(args.get("question"), cap.get("path"),
-                              mode="guide", image_size=(width, height))
+    # Real cancellation + the brain's own session: Stop must interrupt this
+    # vision call too, and it must not grow the visual agent's session.
+    extra: dict = {}
+    if cancel_event is not None:
+        extra["cancel_event"] = cancel_event
+    try:
+        from voice_computer_use.voice import computer_agent as _ca
+        extra["session_id"] = _ca.get_or_create_brain_session_id()
+        extra["title"] = getattr(_ca, "BRAIN_SESSION_TITLE", _ca.SESSION_TITLE)
+    except Exception:
+        pass
+    try:
+        r = vision.analyze_screen(args.get("question"), cap.get("path"),
+                                  mode="guide", image_size=(width, height), **extra)
+    except TypeError:
+        r = vision.analyze_screen(args.get("question"), cap.get("path"),
+                                  mode="guide", image_size=(width, height))
     if not isinstance(r, dict):
         return {"ok": False, "error_code": "VISION_FAILED", "detail": str(r)}
     out = {"ok": bool(r.get("ok")), "reply": r.get("reply") or r.get("text") or ""}
@@ -689,27 +717,45 @@ def _cancelled(cancel_event) -> bool:
     return cancel_event is not None and hasattr(cancel_event, "is_set") and cancel_event.is_set()
 
 
+def _audit_tool(name: str, args: dict | None, ok: bool, error_code: str | None = None) -> None:
+    """Audit every brain tool call (tool name + outcome only — never argument
+    values, which may contain text the user did not intend to log)."""
+    try:
+        from voice_computer_use.security import policy
+        detail = {"tool": name, "ok": bool(ok),
+                  "args": sorted((args or {}).keys())}
+        if error_code:
+            detail["error_code"] = error_code
+        policy.audit("tool", "allowed" if ok else "denied", detail)
+    except Exception:
+        pass
+
+
 def execute_tool(name: str, args: dict | None = None, *, cancel_event=None, progress=None) -> dict:
     """Run a tool by name. NEVER raises; always returns an observation dict."""
     tool_name = name if isinstance(name, str) else str(name)
     try:
         if tool_name not in TOOLS:
+            _audit_tool(tool_name, args if isinstance(args, dict) else {}, False, "UNKNOWN_TOOL")
             return {"ok": False, "tool": tool_name, "error_code": "UNKNOWN_TOOL",
                     "detail": f"unknown tool: {tool_name!r}"}
         call_args = args if isinstance(args, dict) else {}
         required = TOOLS[tool_name]["parameters"]["required"]
         missing = [key for key in required if key not in call_args or call_args.get(key) is None]
         if missing:
+            _audit_tool(tool_name, call_args, False, "MISSING_ARGUMENT")
             return {"ok": False, "tool": tool_name, "error_code": "MISSING_ARGUMENT",
                     "detail": f"missing required argument(s): {', '.join(missing)}",
                     "missing": missing}
         try:
             from voice_computer_use.security import policy
             if policy.kill_active():
+                _audit_tool(tool_name, call_args, False, "KILL_SWITCH_ACTIVE")
                 return {"ok": False, "tool": tool_name, "error_code": "KILL_SWITCH_ACTIVE"}
         except Exception:
             pass
         if _cancelled(cancel_event):
+            _audit_tool(tool_name, call_args, False, "CANCELLED")
             return {"ok": False, "tool": tool_name, "error_code": "CANCELLED"}
         handler = _HANDLERS[tool_name]
         result = handler(call_args, cancel_event=cancel_event, progress=progress)
@@ -718,7 +764,9 @@ def execute_tool(name: str, args: dict | None = None, *, cancel_event=None, prog
         out = dict(result)
         out["ok"] = bool(out.get("ok", True))
         out["tool"] = tool_name
+        _audit_tool(tool_name, call_args, out["ok"], out.get("error_code"))
         return _truncate(out)
     except Exception as exc:  # noqa: BLE001 - executor must never raise
+        _audit_tool(tool_name, args if isinstance(args, dict) else {}, False, "TOOL_FAILED")
         return {"ok": False, "tool": tool_name, "error_code": "TOOL_FAILED",
                 "detail": f"{type(exc).__name__}: {exc}"[:2000]}

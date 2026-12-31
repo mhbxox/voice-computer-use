@@ -120,25 +120,80 @@ def get_or_create_session_id() -> str:
         return _LIFETIME_SESSION_ID
 
 
+# --- brain session: separate rotating session so the LLM brain's large tool
+# catalogue does not bloat the visual agent's panel-lifetime session.
+BRAIN_SESSION_TITLE = "دستیار صوتی - مغز"
+BRAIN_SESSION_MAX_CALLS = 40
+_BRAIN_SESSION_ID: str | None = None
+_BRAIN_SESSION_CALLS = 0
+
+
+def _new_brain_session_id() -> str:
+    return f"ses_brain_{int(time.time() * 1000):x}_{uuid.uuid4().hex[:8]}"
+
+
+def get_or_create_brain_session_id() -> str:
+    global _BRAIN_SESSION_ID, _BRAIN_SESSION_CALLS
+    with _SESSION_LOCK:
+        if _BRAIN_SESSION_ID:
+            return _BRAIN_SESSION_ID
+        _BRAIN_SESSION_ID = _new_brain_session_id()
+        _BRAIN_SESSION_CALLS = 0
+        return _BRAIN_SESSION_ID
+
+
+def current_brain_session_id() -> str | None:
+    with _SESSION_LOCK:
+        return _BRAIN_SESSION_ID
+
+
+def note_brain_session_call(limit: int = BRAIN_SESSION_MAX_CALLS) -> str | None:
+    """Count one brain call; rotate (and delete the old) session after `limit`."""
+    global _BRAIN_SESSION_ID, _BRAIN_SESSION_CALLS
+    old = None
+    with _SESSION_LOCK:
+        if not _BRAIN_SESSION_ID:
+            return None
+        _BRAIN_SESSION_CALLS += 1
+        if _BRAIN_SESSION_CALLS >= max(1, int(limit or BRAIN_SESSION_MAX_CALLS)):
+            old = _BRAIN_SESSION_ID
+            _BRAIN_SESSION_ID = _new_brain_session_id()
+            _BRAIN_SESSION_CALLS = 0
+    if old:
+        threading.Thread(target=_delete_opencode_session, args=(old,),
+                         daemon=True, name="brain-session-rotate").start()
+    return current_brain_session_id()
+
+
 def renew_persistent_session(old_id: str | None = None) -> str:
     """Replace the lifetime session (e.g. if OpenCode reports it stale)."""
-    global _LIFETIME_SESSION_ID
+    global _LIFETIME_SESSION_ID, _BRAIN_SESSION_ID, _BRAIN_SESSION_CALLS
+    brain_old = None
     with _SESSION_LOCK:
         sid = _new_session_id()
         _LIFETIME_SESSION_ID = sid
+        brain_old = _BRAIN_SESSION_ID
+        _BRAIN_SESSION_ID = None
+        _BRAIN_SESSION_CALLS = 0
         if _session_state_path().exists() or old_id:
             _write_session_state(sid)
         if old_id and old_id != sid:
             _delete_opencode_session(old_id)
-        return sid
+    if brain_old:
+        threading.Thread(target=_delete_opencode_session, args=(brain_old,),
+                         daemon=True, name="brain-session-renew").start()
+    return sid
 
 
 def close_persistent_session(delete: bool = True) -> str | None:
     """Close the panel-lifetime session and delete it from OpenCode."""
-    global _LIFETIME_SESSION_ID
+    global _LIFETIME_SESSION_ID, _BRAIN_SESSION_ID, _BRAIN_SESSION_CALLS
     with _SESSION_LOCK:
         sid = _LIFETIME_SESSION_ID
         _LIFETIME_SESSION_ID = None
+        brain_sid = _BRAIN_SESSION_ID
+        _BRAIN_SESSION_ID = None
+        _BRAIN_SESSION_CALLS = 0
         try:
             path = _session_state_path()
             if path.exists():
@@ -149,6 +204,8 @@ def close_persistent_session(delete: bool = True) -> str | None:
             pass
     if delete and sid:
         _delete_opencode_session(sid)
+    if delete and brain_sid and brain_sid != sid:
+        _delete_opencode_session(brain_sid)
     return sid
 
 

@@ -361,7 +361,9 @@ def test_persistent_session_lifecycle_and_stale_cleanup(monkeypatch, tmp_path):
     assert ca.get_or_create_session_id() == sid
     closed = ca.close_persistent_session(delete=True)
     assert closed == sid and ca.current_session_id() is None
-    assert deleted[-1] == sid and not state.exists()
+    # lifetime session deleted (brain session, if one was opened, is deleted too)
+    assert deleted[0] == "ses_stale_old" and sid in deleted and not state.exists()
+    assert ca.current_brain_session_id() is None
     sid2 = ca.open_persistent_session()
     assert sid2 != sid
 

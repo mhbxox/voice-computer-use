@@ -25,6 +25,10 @@ src/logs/
 *.tmp
 .DS_Store
 
+# Test/runtime caches created in the repo root
+/.cache/
+/.local/
+
 # Local editor/OS files
 .idea/
 .vscode/
