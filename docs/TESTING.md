@@ -5,14 +5,14 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 320 passed
+# 322 passed
 ```
 
 The suite includes:
 
 | Area | Tests |
 | --- | --- |
-| VAD + queue | `tests/test_vad_queue.py` (trailing silence, initial timeout, max duration, blip rejection, FIFO bounds/ordering/clear) |
+| VAD + queue | `tests/test_vad_queue.py` (trailing silence, initial timeout, max duration, blip rejection, 2D single-channel mic frames, FIFO bounds/ordering/clear) |
 | Conversation & memory | `tests/test_conversation.py` (last 2 assistant turns, cross-backend history, clear memory, temporary model override chat) |
 | Model policy | `tests/test_model_policy.py` (only DeepSeek/Muse Ember, no DeepSeek Pro, effort parsing, defaults persistence, planner mapping) |
 | Orchestrator & security | `tests/test_orchestrator.py`, `tests/test_security.py`, `tests/test_voice_input.py`, `tests/test_wake_word.py`, `tests/test_planner.py` |
@@ -45,7 +45,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 320 passed). Benchmark/offline E2E commands:
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 322 passed). Benchmark/offline E2E commands:
 `PYTHONPATH=src .venv/bin/python scripts/e2e_fake.py` and `.venv/bin/python scripts/bench_agent.py --fake`
 (see [BENCHMARKS.md](BENCHMARKS.md)).
 

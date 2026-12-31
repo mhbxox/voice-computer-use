@@ -9,6 +9,22 @@ except Exception:  # pragma: no cover
     webrtcvad = None
 
 
+def _flatten_samples(values) -> list:
+    """Flatten nested lists/arrays (e.g. sounddevice shape (320, 1)) to scalars."""
+    if hasattr(values, "tolist"):
+        values = values.tolist()
+    out: list = []
+    stack = [values]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (list, tuple)):
+            for sub in reversed(item):
+                stack.append(sub)
+        else:
+            out.append(item)
+    return out
+
+
 class VADTracker:
     """Frame-based speech end detector.
 
@@ -51,8 +67,9 @@ class VADTracker:
                 samples = []
         else:
             try:
-                samples = frame.astype("float32").tolist() if hasattr(frame, "astype") else list(frame)
-                # numpy int16 -> floats 0..1
+                raw_samples = frame.astype("float32").tolist() if hasattr(frame, "astype") else frame
+                samples = _flatten_samples(raw_samples)
+                # numpy int16 -> floats 0..1 (flattening handles (N, 1) mic frames)
                 if hasattr(frame, "dtype") and "int" in str(frame.dtype):
                     samples = [v / 32768.0 for v in samples]
             except Exception:

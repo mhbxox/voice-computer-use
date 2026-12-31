@@ -35,6 +35,9 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
   downloads on first use to `~/.cache/huggingface/hub/`. Force the fallback with `STT_ENGINE=whisper`. CUDA
   failure falls back to CPU; ensure `LD_LIBRARY_PATH` includes nvidia cuBLAS/cuDNN wheel libs (launch scripts set
   this). Set `TINYASR_TIMEOUT_S` if your machine is very slow.
+- **Recording stays on / auto-end never fires, or it says “Heard nothing” after you speak**: sounddevice
+  delivers `(N, 1)` frames; `VADTracker` now flattens them before computing RMS. Check `auto_end.enabled`
+  and `continuous_listen` in Settings; with continuous listening off, press the stop button (■) to finalize.
 - **VAD cuts off too early/late**: adjust `auto_end.silence_ms` (default 800ms), `initial_silence_ms` (6000ms),
   `max_duration_s` (20s), `min_speech_ms` (250ms), or disable auto-end in Settings. Voice «حالت auto end رو خاموش کن».
 - **Continuous queue not listening**: check `continuous_listen` toggle (default on); if TTS enabled, listening

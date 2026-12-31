@@ -101,3 +101,37 @@ def test_command_queue_bounded_and_clear_pending():
     release.set()
     time.sleep(0.05)
     assert seen == ["active"]  # active command was never dropped
+
+
+def test_vad_handles_2d_single_channel_microphone_frames():
+    """sounddevice InputStream(channels=1) yields shape (N, 1); VAD must see speech."""
+    v = VADTracker(silence_ms=200, initial_silence_ms=2000, min_speech_ms=60,
+                   max_duration_s=5)
+    speech = np.full((320, 1), 12000, dtype=np.int16)
+    silence = np.zeros((320, 1), dtype=np.int16)
+    reason = None
+    saw_speech = False
+    level = 0.0
+    for _ in range(15):
+        info = v.process_frame(speech)
+        saw_speech = saw_speech or info["speech"]
+        level = max(level, info["level"])
+        reason = info["stop_reason"]
+        assert reason is None
+    assert saw_speech and level > 0.01
+    assert v.speech_ms > 200
+    for _ in range(20):
+        info = v.process_frame(silence)
+        reason = info["stop_reason"]
+        if reason:
+            break
+    assert reason == "silence"
+
+
+def test_vad_flattens_2d_float_arrays():
+    v = VADTracker(silence_ms=200, initial_silence_ms=2000, min_speech_ms=40,
+                   max_duration_s=5)
+    frame = np.full((320, 1), 0.35, dtype=np.float32)
+    for _ in range(5):
+        info = v.process_frame(frame)
+    assert info["speech"] is True and v.speech_ms >= 80

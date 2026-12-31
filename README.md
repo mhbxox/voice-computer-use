@@ -241,7 +241,7 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 320 passed
+# 322 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, English replies, conversation memory &
@@ -292,7 +292,7 @@ systemd/                    wake-word service template
 packaging/                  desktop entry template
 assets/icons/               voice-computer-use icon
 docs/                       setup, usage, architecture, security, benchmarks, testing, troubleshooting
-tests/                      pytest suite (320 tests)
+tests/                      pytest suite (322 tests)
 THIRD_PARTY_NOTICES.md      MIT attribution for adapted Freefall code/prompt guidance
 ```
 
