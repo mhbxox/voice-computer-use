@@ -72,6 +72,14 @@
     "default_model": "deepseek",
     "default_effort": "auto"
   },
+  "brain": {
+    "mode": "llm",
+    "understand_effort": "medium",
+    "continuation_effort": "low",
+    "max_rounds": 4,
+    "timeout_s": 60,
+    "presence_enabled": false
+  },
   "shortcuts": {
     "stop": "ctrl+alt+shift+s",
     "force_kill": "ctrl+alt+shift+k"

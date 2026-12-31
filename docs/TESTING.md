@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 355 passed
+# 420 passed
 ```
 
 The suite includes:
@@ -19,6 +19,7 @@ The suite includes:
 | Doctor | `tests/test_doctor.py` (single JSON, 12 checks, summary math, no sensitive fields) |
 | TTS & Persian | `tests/test_tts.py` (engine detection, voice list, Persian Piper voice resolution, auto language selection, fallback, enabled/disabled worker callbacks) |
 | STT (TinyASR + fallback) | `tests/test_stt_tinyasr.py` (output parsing, language mapping, env paths/availability, engine selection, mocked audio.cpp invocation, empty output, whisper fallback, error/timeout handling) |
+| LLM-native brain/tools/task/memory | `tests/test_brain.py`, `tests/test_brain_integration.py`, `tests/test_tools.py`, `tests/test_memory_store.py`, `tests/test_task_manager.py` (fake model caller, noisy-STT tool selection, ask/waiting, fallback to legacy, dangerous-key tool guard); `scripts/eval_brain.py` fake 9/9 noisy transcripts (`--live` opt-in) |
 | Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, panel-lifetime persistent session lifecycle/title «دستیار صوتی» + stale cleanup + reuse across tasks + close/delete, short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, clarification continuation/cancel, direct execution with legacy preview config ignored, stop cancel, agent toggle/unsafe action validation) |
 | Agent integrations (new) | `tests/test_agent_integrations.py` (dangerous-hotkey blocking + toggle + input-plan guard, untrusted-text prompt rule, `SCREEN_PROTECTED`, protected-window blackout + resize, private mode fail-closed, Freefall-derived change gate/caret, changed/unchanged prompt notes, streamed execution once + error replan + streaming runner, click_ref/type_ref + snapshot fallback/format, annotation scaling/marks + Screen Help guide marks/fallback/disabled, barge-in classifiers) |
 | Safety guard | `tests/test_agent_guard.py` (combo normalization/order/aliases, defaults, block toggle, custom dangerous keys, protected-app matching and squashed names, None safety) |
@@ -45,7 +46,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 355 passed). Benchmark/offline E2E commands:
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 420 passed). Benchmark/offline E2E commands:
 `PYTHONPATH=src .venv/bin/python scripts/e2e_fake.py` and `.venv/bin/python scripts/bench_agent.py --fake`
 (see [BENCHMARKS.md](BENCHMARKS.md)).
 

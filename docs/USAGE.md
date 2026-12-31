@@ -49,8 +49,7 @@ to the Skydive-style computer-use agent, which sees the screen and operates the 
 ## Free-form computer-use agent (Skydive-style)
 
 Inspired by OpenAI **Skydive** (live screen + voice/text → model sees what's on screen and clicks/types until
-the task is done, with stop/interrupt), this assistant's default fallback is a general
-desktop agent rather than a fixed command list:
+the task is done, with stop/interrupt), this assistant's LLM-native brain (`brain.mode="llm"`, the default) is the primary decision-maker: it receives your raw words plus context and calls tools (see below); the visual agent loop remains the `screen_agent` tool/fallback rather than a fixed command list:
 
 ```text
 your request (any language) ──► not a simple shortcut? ──► computer_agent loop

@@ -36,6 +36,18 @@ Replies can be spoken with offline English/Persian TTS.
   Persian and keeps English game terms. Optional TTS uses Piper voices (including Persian
   `fa_IR-amir-medium`, ~61 MB) with automatic Persian/English script selection, or `spd-say`/`espeak-ng`
   fallback; toggleable in Settings/voice with voice selection and echo guard.
+- **LLM-native brain (default, `brain.mode="llm"`)**: one persistent OpenCode session («دستیار صوتی»)
+  receives the raw STT text — even misspelled («تبگرام», «تلویام») — plus recent conversation,
+  active/open windows, long-term memory and the tool catalogue, and replies with structured
+  `{reply, tool_calls[]}`. It may answer naturally, ask one essential question (`ask:true`; the task
+  waits in `task_manager`), or call several tools; tool observations feed back into the same loop so
+  the model can retry or pick an alternative instead of showing raw error codes. The visual
+  `computer_agent` is now the optional `screen_agent` tool, and the old planner/intent engine remains
+  as an automatic fallback when the brain is unavailable (or with `brain.mode="legacy"` /
+  `VOICE_BRAIN_MODE=legacy`). Understanding runs at `medium` effort, follow-up rounds at `low`
+  (`brain.understand_effort` / `brain.continuation_effort`). Long-term preferences are stored only via
+  `memory_write` tools (never secrets) in `~/.local/state/voice-computer-use/longterm_memory.json`.
+  Evaluate noisy transcripts offline with `scripts/eval_brain.py` (`--live` for the real brain).
 - **Skydive-style computer-use agent (free-form)**: say or type anything in Persian/English — not just a
   fixed phrase list. If no simple fast shortcut applies, the agent takes a screenshot + active-window info,
   asks a vision model (DeepSeek V4.1 Flash or Muse Ember 1.1 via OpenCode `--file`) for one JSON action or
@@ -246,7 +258,7 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 355 passed
+# 420 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering/dedupe, wake-phrase variants/filtering, fuzzy
@@ -284,7 +296,7 @@ src/voice_computer_use/
                             screen_diff (Freefall-derived screen-change gate), atspi_bridge (isolated
                             subprocess element refs), semantic actions, bridges, micro agent, protocols
   diagnostics/doctor.py     health report JSON + CLI
-  voice/                    planner, orchestrator, vision (OpenCode screenshot analysis/action JSON,
+  voice/                    brain (LLM-native loop), tools, task_manager, memory_store, planner, orchestrator, vision (OpenCode screenshot analysis/action JSON,
                             streaming), streaming_json (incremental action parser), computer_agent,
                             STT, VAD, queue, wake daemon, TTS (Piper English/Persian + fallback), memory,
                             model policy, replies, normalization
@@ -298,7 +310,7 @@ systemd/                    wake-word service template
 packaging/                  desktop entry template
 assets/icons/               voice-computer-use icon
 docs/                       setup, usage, architecture, security, benchmarks, testing, troubleshooting
-tests/                      pytest suite (355 tests)
+tests/                      pytest suite (420 tests)
 THIRD_PARTY_NOTICES.md      MIT attribution for adapted Freefall code/prompt guidance
 ```
 

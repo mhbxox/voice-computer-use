@@ -89,6 +89,14 @@ DEFAULT_SETTINGS: dict = {
         "default_model": "deepseek",   # deepseek | muse | auto
         "default_effort": "auto",      # auto | low | medium | high | max
     },
+    "brain": {
+        "mode": "llm",                 # llm | legacy | off
+        "understand_effort": "medium",
+        "continuation_effort": "low",
+        "max_rounds": 4,
+        "timeout_s": 60,
+        "presence_enabled": False,
+    },
     "shortcuts": {
         "stop": "ctrl+alt+shift+s",
         "force_kill": "ctrl+alt+shift+k",

@@ -57,7 +57,12 @@ def send_opencode_prompt(prompt: str, model: str | None = None, effort: str | No
     if model and model not in ALLOWED_OPENCODE_MODELS:
         # keep explicit unsupported model rejected to honor the 2-model allowlist
         return {"ok": False, "error_code": "MODEL_NOT_ALLOWED", "model": model}
-    cmd = ["opencode", "run"]
+    try:
+        from voice_computer_use.voice.opencode_cli import find_opencode_exe
+        exe = find_opencode_exe() or "opencode"
+    except Exception:
+        exe = "opencode"
+    cmd = [exe, "run"]
     if model:
         cmd += ["--model", f"{model}#{effort}" if effort else model]
     cmd.append(prompt)

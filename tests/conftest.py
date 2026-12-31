@@ -13,6 +13,10 @@ def _isolate_assistant_state(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "CONFIG_PATH", tmp_path / "assistant.json")
     S._CACHE = None
     monkeypatch.setenv("VOICE_MEMORY_PATH", str(tmp_path / "conversation.json"))
+    monkeypatch.setenv("VOICE_LONGTERM_MEMORY_PATH", str(tmp_path / "longterm_memory.json"))
+    # Legacy routing stays the default for the pre-brain test suite; brain
+    # tests opt in by setting VOICE_BRAIN_MODE=llm (or settings brain.mode).
+    monkeypatch.setenv("VOICE_BRAIN_MODE", "legacy")
     try:
         from voice_computer_use.voice import orchestrator as o
         o._PENDING_OVERRIDE = None
@@ -24,6 +28,11 @@ def _isolate_assistant_state(tmp_path, monkeypatch):
     try:
         from voice_computer_use.voice import memory
         memory.clear()
+    except Exception:
+        pass
+    try:
+        from voice_computer_use.voice import task_manager as _tm
+        _tm.reset_for_tests()
     except Exception:
         pass
     monkeypatch.setenv("VOICE_AGENT_SESSION_PATH", str(tmp_path / "agent_session.json"))

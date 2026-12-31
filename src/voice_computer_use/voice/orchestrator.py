@@ -181,7 +181,7 @@ def force_kill_all() -> int:
 
 def interrupt_current() -> bool:
     """Interrupt only a long-running agent/game task (new user input takes priority)."""
-    if _ACTIVE_TASK_KIND in ("agent", "game"):
+    if _ACTIVE_TASK_KIND in ("agent", "game", "brain"):
         _ACTIVE_CANCEL.set()
         return True
     return False
@@ -1341,6 +1341,35 @@ _TASK_CUES = (
 )
 
 
+def _execute_brain(task: str, on_progress=None,
+                   model_override: dict | None = None) -> dict:
+    """Run the LLM-native brain loop (persistent OpenCode session + tools)."""
+    global _ACTIVE_TASK_KIND
+    from voice_computer_use.voice import brain as _brain
+
+    def _progress(phase: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(phase)
+            except Exception:
+                pass
+
+    cancel = _ACTIVE_CANCEL
+    cancel.clear()
+    prev_kind = _ACTIVE_TASK_KIND
+    _ACTIVE_TASK_KIND = "brain"
+    try:
+        res = _brain.run_brain_loop(
+            task, execute=True, on_progress=_progress,
+            model_override=model_override, cancel_event=cancel)
+    finally:
+        _ACTIVE_TASK_KIND = prev_kind
+    if res.get("asked"):
+        # brain task stays waiting_user in task_manager; drop legacy pending
+        clear_pending_agent()
+    return res
+
+
 def _should_use_computer_agent(text: str) -> bool:
     clean = _clean_token(text)
     if clean in _BARE_REPLY_TOKENS:
@@ -1888,8 +1917,19 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
     if pol.kill_active():
         return {"ok": False, "error_code": "KILL_SWITCH_ACTIVE", "text": normalized}
 
+    _brain_mode = "legacy"
+    try:
+        from voice_computer_use.voice import brain as _brain_mod
+        _brain_mode = _brain_mod.brain_mode()
+    except Exception:
+        _brain_mode = "legacy"
+    if execute and _brain_mode == "llm" and has_pending_agent():
+        # Stale legacy clarification must not swallow input in brain mode;
+        # the brain/task manager decides what this utterance means.
+        clear_pending_agent()
+
     # 1) Pending computer-use agent clarification / max-steps continuation (no approval gating)
-    if execute and has_pending_agent():
+    if execute and _brain_mode != "llm" and has_pending_agent():
         pend = get_pending_agent() or {}
         if is_cancel_text(raw_text):
             clear_pending_agent()
@@ -1939,6 +1979,22 @@ def handle_text(raw_text: str, execute: bool = True, allow_planner: bool = True,
             core_text = clean or normalized
 
     # 3) Normal execution — commands run immediately (no preview/approval step)
+    if execute and _brain_mode == "llm":
+        res = _execute_brain(core_text, on_progress=on_progress,
+                             model_override=model_override)
+        if (res.get("error_code") in ("BRAIN_UNAVAILABLE", "BRAIN_CALL_FAILED",
+                                      "BRAIN_PARSE_FAILED", "BRAIN_EMPTY",
+                                      "BRAIN_TIMEOUT")
+                and not res.get("tool_calls")):
+            # Brain never ran: self-recover through the legacy engine.
+            res = _handle_core(core_text, execute=execute, allow_planner=allow_planner,
+                               on_progress=on_progress, model_override=model_override)
+        if execute:
+            if model_override and res.get("intent") == "chat":
+                res["reply"] = (res.get("reply") or "") + _model_note(model_override)
+            if res.get("intent") != "clear_memory":
+                mem.record_exchange(normalized, res.get("reply") or "")
+        return res
     res = _handle_core(core_text, execute=execute, allow_planner=allow_planner,
                        on_progress=on_progress, model_override=model_override)
     if execute:

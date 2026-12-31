@@ -22,8 +22,8 @@
                                      v
 +--------------------------------------------------------------------------------+
 | voice/orchestrator.py                                                          |
-|  1. pending agent clarification          2. settings/doctor/mouse-keyboard     |
-|  3. model defaults / temp overrides      4. rule intents + agent fallback      |
+|  1. wake-only silent / kill switch       2. LLM brain (brain.mode=llm)         |
+|  3. model defaults / temp overrides      4. legacy rules/planner/agent fallback|
 |  5. planner fallback (qwen / OpenCode)   6. conversational chat fallback       |
 |  shared memory (voice/memory.py), replies (voice/replies.py)                   |
 +------+-------------------------+----------------------+------------------------+
@@ -232,6 +232,10 @@ in-flight OpenCode vision child process.
 | `voice/tts.py` | `TTSWorker` local offline speech: Piper English/Persian voice resolution (`fa_IR-amir-medium`, optional `en_US-lessac-medium`), script-aware `auto`/`fa`/`en` selection, `spd-say -l fa/en`/`espeak-ng` fallback, cancel/echo callbacks |
 | `voice/memory.py` | Shared conversation JSON history (last turns, backend-agnostic), clear, prompt formatting |
 | `voice/model_policy.py` | Allowed models (DeepSeek V4.1 Flash, Muse Ember 1.1; no DeepSeek Pro), effort policy, `auto` heuristic, per-task resolution, default persistence |
+| `voice/brain.py` | LLM-native brain loop: raw STT + context (windows/history/long-term memory/task) + tool catalogue -> `{reply, tool_calls[]}` on the persistent «دستیار صوتی» session; tool observations feed back (self-recovery), `ask` -> task_manager waiting state, adaptive effort (understand medium / continuation low), humanized errors (no raw codes in replies), legacy fallback on brain-unavailable |
+| `voice/tools.py` | 33-tool catalogue + validated executor (apps/windows/web/files/Obsidian/OpenCode/mouse/keyboard/screen/AT-SPI refs/annotate/memory/task), dangerous-key guard, kill-switch/cancel pre-checks, JSON-safe observations |
+| `voice/task_manager.py` | Per-request Task state (`understanding/executing/waiting_user/done/failed/cancelled`), pending question, tool history, prompt formatting |
+| `voice/memory_store.py` | Long-term memory JSON (preferences only, secret rejection, atomic writes, user-clearable) |
 | `voice/planner.py` | qwen/Ollama JSON planner + OpenCode CLI planner (`--format json`), schema validation, `_plan_to_command`, `chat_reply` with history + model/effort |
 | `voice/orchestrator.py` | Fast shortcut rules, window/mouse/keyboard/doctor/settings/model commands, temporary overrides, **free-form computer-use agent fallback**, pending clarification continuation, structured planner fallback when agent disabled, chat fallback, memory recording; Screen Help/Game Assist join + direct bounded control loop + guide marks to overlay, unsafe-combo guard for input plans/UI keys, panel-move/self-close commands, barge-in stop/force-kill text classifiers, active-task cancellation/interrupt |
 | `voice/replies.py` | English reply templates |
