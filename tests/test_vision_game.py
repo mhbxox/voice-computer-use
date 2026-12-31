@@ -144,6 +144,7 @@ def test_tts_voice_and_game_toggle_commands():
 
 def test_stt_game_vocabulary_and_auto_language(monkeypatch):
     from voice_computer_use.voice import stt
+    monkeypatch.setenv("STT_ENGINE", "whisper")
     for term in ("tooltip", "inventory", "quest log", "crafting", "skill", "Divinity Original Sin 2"):
         assert term.lower() in stt.INITIAL_PROMPT.lower()
     captured = {}
@@ -155,9 +156,9 @@ def test_stt_game_vocabulary_and_auto_language(monkeypatch):
     monkeypatch.setattr(stt, "_load", lambda device="cuda": object())
     monkeypatch.setattr(stt, "_do_transcribe", fake_do)
     r = stt.transcribe_wav("/tmp/opencode/fake.wav", language="auto")
-    assert r["ok"] and captured["language"] is None
+    assert r["ok"] and captured["language"] is None and r["engine"] == "whisper"
     r2 = stt.transcribe_wav("/tmp/opencode/fake.wav", language="fa")
-    assert captured["language"] == "fa" and r2["ok"]
+    assert captured["language"] == "fa" and r2["ok"] and r2["engine"] == "whisper"
 
 
 def test_game_control_runs_directly_without_confirmation(monkeypatch):

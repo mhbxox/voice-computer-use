@@ -2,8 +2,9 @@
 
 Panel/command replies are **English** (default `reply_language=en`) for built-in commands; voice input accepts
 Persian and English. For **free-form computer-use agent** tasks and Screen Help, replies follow the user
-language (Persian for Persian requests, English for English ones). Speech recognition is local (faster-whisper
-Persian fine-tune); TTS is optional and local (Piper English/Persian voices or `spd-say`/`espeak-ng` fallback).
+language (Persian for Persian requests, English for English ones). Speech recognition is local (Telegram
+TinyASR en-fa via audio.cpp, faster-whisper Persian fallback); TTS is optional and local (Piper English/Persian
+voices or `spd-say`/`espeak-ng` fallback).
 
 **You don't need to memorise command phrases.** Anything you say that isn't a simple built-in shortcut goes
 to the Skydive-style computer-use agent, which sees the screen and operates the mouse/keyboard step by step.

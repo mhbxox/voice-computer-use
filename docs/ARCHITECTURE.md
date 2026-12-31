@@ -188,7 +188,7 @@ in-flight OpenCode vision child process.
 - **Recording/VAD**: idle → listening → speech detected → trailing silence or max duration → finalize/queue;
   manual stop/cancel transitions; initial silence aborts to `Heard nothing`.
 - **Wake/echo**: wake daemon listens when enabled; panel sends `pause` reasons `recording` and `tts`;
-  daemon requires `patience_frames` consecutive scores ≥ threshold and cooldown; resumes when reasons clear.
+  daemon requires `patience_frames` (default 1) consecutive scores ≥ threshold (default 0.40) and cooldown; resumes when reasons clear.
 - **Barge-in while busy**: finalized audio captured while the command queue is active goes to a separate
   `panel-barge-in` thread; STT is serialized by a module lock. Stop tokens → `cancel_current()` immediately
   (+ UI stop/clear queue); force-kill tokens → `_on_force_kill_clicked()`; anything else → queue `{"text": ...}`
@@ -216,7 +216,7 @@ in-flight OpenCode vision child process.
 | `security/policy.py` | Trusted intent boundary, allow/deny policy, write path rules, kill switch `/run/user/<uid>/computer-use.kill`, audit JSONL |
 | `security/agent_guard.py` | Non-blocking dangerous-key guard (`normalize_combo`, `is_dangerous_key`) and password-manager detection (`is_protected_app`/`find_protected_windows`, squashed-name matching adapted from Freefall MIT) |
 | `voice/normalize.py` | Persian normalization + transliteration maps (e.g. افورت→effort, برنج→branch) without corrupting normal Persian |
-| `voice/stt.py` | faster-whisper Persian turbo int8, CUDA/CPU fallback, WAV transcription |
+| `voice/stt.py` | Telegram TinyASR en-fa via audio.cpp (default, CPU ~0.3–0.5s), faster-whisper Persian turbo int8 fallback, serialized WAV transcription |
 | `voice/audio_capture.py` | `VADTracker` (webrtcvad + adaptive RMS), `microphone_probe` for doctor |
 | `voice/command_queue.py` | Bounded FIFO queue + single sequential worker, cancel pending, depth callbacks |
 | `voice/wake_daemon.py` | openWakeWord daemon, model selection, control socket, panel trigger/launch, patience/cooldown |

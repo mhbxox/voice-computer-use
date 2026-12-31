@@ -5,7 +5,7 @@
 ```bash
 uv sync --frozen
 uv run pytest -q
-# 290 passed
+# 320 passed
 ```
 
 The suite includes:
@@ -18,6 +18,7 @@ The suite includes:
 | Orchestrator & security | `tests/test_orchestrator.py`, `tests/test_security.py`, `tests/test_voice_input.py`, `tests/test_wake_word.py`, `tests/test_planner.py` |
 | Doctor | `tests/test_doctor.py` (single JSON, 12 checks, summary math, no sensitive fields) |
 | TTS & Persian | `tests/test_tts.py` (engine detection, voice list, Persian Piper voice resolution, auto language selection, fallback, enabled/disabled worker callbacks) |
+| STT (TinyASR + fallback) | `tests/test_stt_tinyasr.py` (output parsing, language mapping, env paths/availability, engine selection, mocked audio.cpp invocation, empty output, whisper fallback, error/timeout handling) |
 | Computer-use agent (Skydive-style) | `tests/test_computer_agent.py` (prompt/action JSON parsing, batches with terminal done, panel-lifetime persistent session lifecycle/title «دستیار صوتی» + stale cleanup + reuse across tasks + close/delete, short follow-ups, batch stop-on-error/replan, multi-step click/drag/type/hotkey/scroll/open_url/launch_app/done with coordinate scaling, free-form phrase routing, app/click/typing rule non-hijacking, clarification continuation/cancel, direct execution with legacy preview config ignored, stop cancel, agent toggle/unsafe action validation) |
 | Agent integrations (new) | `tests/test_agent_integrations.py` (dangerous-hotkey blocking + toggle + input-plan guard, untrusted-text prompt rule, `SCREEN_PROTECTED`, protected-window blackout + resize, private mode fail-closed, Freefall-derived change gate/caret, changed/unchanged prompt notes, streamed execution once + error replan + streaming runner, click_ref/type_ref + snapshot fallback/format, annotation scaling/marks + Screen Help guide marks/fallback/disabled, barge-in classifiers) |
 | Safety guard | `tests/test_agent_guard.py` (combo normalization/order/aliases, defaults, block toggle, custom dangerous keys, protected-app matching and squashed names, None safety) |
@@ -44,7 +45,7 @@ Workflow: `.github/workflows/tests.yml` (Ubuntu 24.04):
 
 Tests use temporary config/memory paths via `tests/conftest.py`; they never touch your real assistant config,
 conversation memory, portal daemon, or wake word daemon. Headless-verified locally under Xvfb + a fresh
-`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 290 passed). Benchmark/offline E2E commands:
+`dbus-run-session` with a fake `$HOME` (no portal/AT-SPI daemons, 320 passed). Benchmark/offline E2E commands:
 `PYTHONPATH=src .venv/bin/python scripts/e2e_fake.py` and `.venv/bin/python scripts/bench_agent.py --fake`
 (see [BENCHMARKS.md](BENCHMARKS.md)).
 
@@ -141,7 +142,9 @@ These require the real desktop session and hardware and are verified manually af
   matching into `security/agent_guard.py`, and its untrusted-screen-text prompt-injection rule; attributed
   in `THIRD_PARTY_NOTICES.md` (no approval/confirmation gate, multi-provider support, macOS/SwiftUI or cloud
   decision model copied — user requested keeping direct execution and existing model/platform scope).
-- STT (faster-whisper Persian turbo int8): a synthesized English game sentence (“open the inventory and check
+- STT (TinyASR en-fa q4_0 via audio.cpp, Dec 31 2026): Persian sample wav transcribed in 0.29 s on CPU with
+  `engine=tinyasr`; faster-whisper Persian turbo int8 remains the offline fallback.
+- STT (faster-whisper Persian turbo int8, legacy): a synthesized English game sentence (“open the inventory and check
   the quest log tooltip for crafting skills and source points”) transcribed verbatim with `language=fa`
   and `language=auto`. A Persian Piper phrase containing transliterated game terms produced
   Persian transliterations (`تولیکی`, `اینونطوری`, `کوئست لاد`) — `INITIAL_PROMPT` now biases towards common

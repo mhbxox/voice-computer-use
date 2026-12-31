@@ -23,9 +23,9 @@ DEFAULT_SETTINGS: dict = {
         "engine": "openwakeword",
         "model": "hey_jarvis",
         "phrase": "hey jarvis",
-        "threshold": 0.55,
+        "threshold": 0.40,
         "cooldown_s": 2.0,
-        "patience_frames": 3,
+        "patience_frames": 1,
     },
     "auto_end": {
         "enabled": True,

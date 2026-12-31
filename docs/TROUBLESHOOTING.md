@@ -28,18 +28,26 @@ Doctor checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `pl
 ## Microphone / STT / VAD
 
 - **`microphone` fail**: install `libportaudio2`; check `arecord -l` / `wpctl status`; `sounddevice` default input.
-- **No speech recognized**: model `MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8` downloads on first
-  use to `~/.cache/huggingface/hub/`; ensure network for first download or pre-populate cache. CUDA failure falls
-  back to CPU; ensure `LD_LIBRARY_PATH` includes nvidia cuBLAS/cuDNN wheel libs (launch scripts set this).
+- **No speech recognized**: default STT is TinyASR via `audiocpp_cli`. Check that
+  `~/.local/share/tinyasr/tinyasr-en-fa-q4_0.gguf` and `~/app/audio.cpp/build/bin/audiocpp_cli` exist (override
+  with `TINYASR_MODEL` / `TINYASR_CLI`). `voice-doctor` reports TinyASR or the fallback. If it fails, the
+  assistant falls back to faster-whisper (`MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8`), which
+  downloads on first use to `~/.cache/huggingface/hub/`. Force the fallback with `STT_ENGINE=whisper`. CUDA
+  failure falls back to CPU; ensure `LD_LIBRARY_PATH` includes nvidia cuBLAS/cuDNN wheel libs (launch scripts set
+  this). Set `TINYASR_TIMEOUT_S` if your machine is very slow.
 - **VAD cuts off too early/late**: adjust `auto_end.silence_ms` (default 800ms), `initial_silence_ms` (6000ms),
   `max_duration_s` (20s), `min_speech_ms` (250ms), or disable auto-end in Settings. Voice «حالت auto end رو خاموش کن».
 - **Continuous queue not listening**: check `continuous_listen` toggle (default on); if TTS enabled, listening
   resumes after TTS finishes (echo guard); when queue is full (`queue_max`, default 10) audio is dropped with a reply.
-- **Wake word false triggers / not triggering**: default model `hey_jarvis`; increase `wake_word.threshold` (0.55)
-  or `patience_frames` (3), or choose a different pretrained model in Settings. Check `systemctl --user status
-  voice-wake-word` and `/tmp/opencode/wake-daemon.log`; control socket `wake.sock` supports `status`. Wake is
-  paused while panel records/TTS speaks. Saying wake word with panel closed launches
-  `scripts/launch_panel.sh --start-listening` (check `/tmp/opencode/panel-launch.log`).
+- **Wake word false triggers / not triggering**: default model `hey_jarvis` with tuned defaults
+  `wake_word.threshold=0.40` and `patience_frames=1` (Persian-accented “hey jarvis” often scored below the old
+  0.55×3 rule). If it still misses, try a clearer “hey jarvis” near the mic or another pretrained model in
+  Settings (`hey_mycroft`, `alexa`, …); if it triggers on background speech, raise threshold (~0.5) or
+  `patience_frames` (2–3). Check `systemctl --user status voice-wake-word` and `/tmp/opencode/wake-daemon.log`
+  for `wake detected`; control socket `wake.sock` supports `status`. Wake is paused while panel records/TTS
+  speaks. Saying wake word with panel closed launches `scripts/launch_panel.sh --start-listening` (check
+  `/tmp/opencode/panel-launch.log`). While the panel is already open and continuous listening is on, spoken
+  wake phrases are transcribed as ordinary commands instead.
 
 ## Free-form computer-use agent (Skydive-style)
 

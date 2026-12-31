@@ -3,7 +3,7 @@
 [![Tests](https://github.com/mhbxox/voice-computer-use/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/mhbxox/voice-computer-use/actions/workflows/tests.yml)
 
 A local-first, Persian/English voice & text assistant for **Pop!_OS 24.04 / COSMIC / Wayland**.
-It floats in a compact Skydive-style layer-shell panel, listens with a local Persian Whisper model,
+It floats in a compact Skydive-style layer-shell panel, listens with local Telegram TinyASR (Persian/English via audio.cpp; faster-whisper fallback),
 plans commands with a local qwen model or OpenCode (DeepSeek / Muse Ember), controls apps, windows,
 mouse/keyboard, files, Obsidian, Telegram and Brave, and works like a **Skydive-style free-form computer-use
 agent** (see the screen, act step by step for whatever you ask) plus **Screen Help / Game Assist** for games.
@@ -241,7 +241,7 @@ DeepSeek Pro is not offered and is rejected by bridges/planner/MCP.
 
 ```bash
 uv run pytest -q
-# 290 passed
+# 320 passed
 ```
 
 Tests cover VAD endpointing, FIFO queue bounds/ordering, English replies, conversation memory &
@@ -251,7 +251,7 @@ echo guard, clickable text entry, F8 keyboard move mode & persistence, direct ex
 approval/preview gating (legacy preview config ignored), Skydive-style free-form computer agent (action JSON,
 multi-step execution, clarification continuation, stop, rule non-hijacking, safety validation), vision
 prompts/JSON action parsing, Screen Help/Game Assist flow + cancellation, STT game vocabulary/auto
-language, safety guard (dangerous keys, protected apps), screenshot masking/private mode/resize, streaming
+language + TinyASR engine/fallback, safety guard (dangerous keys, protected apps), screenshot masking/private mode/resize, streaming
 JSON action parser + streamed execution, change gate (Freefall-derived), crash-isolated AT-SPI refs,
 annotation overlay + marks, barge-in sequencing, conflict-safe shortcut installer, MCP agent/panel tools,
 benchmark + offline fake E2E. See [docs/TESTING.md](docs/TESTING.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
@@ -292,7 +292,7 @@ systemd/                    wake-word service template
 packaging/                  desktop entry template
 assets/icons/               voice-computer-use icon
 docs/                       setup, usage, architecture, security, benchmarks, testing, troubleshooting
-tests/                      pytest suite (290 tests)
+tests/                      pytest suite (320 tests)
 THIRD_PARTY_NOTICES.md      MIT attribution for adapted Freefall code/prompt guidance
 ```
 

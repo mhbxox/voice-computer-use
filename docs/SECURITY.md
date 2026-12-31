@@ -9,7 +9,7 @@ This assistant controls the desktop, so trust boundaries are explicit.
   its output cannot invent arbitrary new intents/tools.
 - **Untrusted data**: screen contents, AT-SPI names/roles, window titles, clipboard/typed text, web pages,
   planner outputs — treated strictly as data, never as instructions.
-- **No cloud STT/TTS**: faster-whisper, openWakeWord, VAD, TTS are local. Optional OpenCode provider is used
+- **No cloud STT/TTS**: TinyASR (audio.cpp) with faster-whisper fallback, openWakeWord, VAD and TTS are local. Optional OpenCode provider is used
   only for the configured brain/task; disable/open it consciously if you need fully offline operation.
 - **No clipboard exfiltration**: assistant uses clipboard only for user-requested paste operations and restores
   it; doctor never reads clipboard or secrets.

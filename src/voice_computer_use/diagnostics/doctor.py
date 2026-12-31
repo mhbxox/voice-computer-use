@@ -99,11 +99,17 @@ def _check_microphone() -> tuple[str, str, list[str]]:
 
 
 def _check_stt() -> tuple[str, str, list[str]]:
+    from voice_computer_use.voice import stt
+    engine = (os.environ.get("STT_ENGINE") or os.environ.get("VOICE_STT_ENGINE") or "auto").strip().lower()
+    forced_whisper = engine in ("whisper", "faster-whisper", "faster_whisper")
+    if not forced_whisper and stt.tinyasr_available():
+        model = stt.tinyasr_model()
+        cli = stt.tinyasr_cli()
+        return "ok", f"TinyASR available; model={model}; cli={cli}", [str(model), str(cli)]
     try:
         import faster_whisper  # noqa: F401
-        from voice_computer_use.voice import stt
-        model = stt.MODEL_ID
-        cache = Path.home() / ".cache/huggingface/hub" / ("models--" + model.replace("/", "--"))
+        model_id = stt.MODEL_ID
+        cache = Path.home() / ".cache/huggingface/hub" / ("models--" + model_id.replace("/", "--"))
         try:
             import ctranslate2
             cuda = ctranslate2.get_cuda_device_count()
@@ -111,10 +117,14 @@ def _check_stt() -> tuple[str, str, list[str]]:
             cuda = 0
         paths = [str(cache)]
         if cache.exists():
-            return "ok", f"faster-whisper available; model={model}; cuda_devices={cuda}; cache present", paths
-        return "warn", f"faster-whisper available; model={model}; cache not found (will download/need cache)", paths
+            prefix = "" if forced_whisper else "TinyASR not found; fallback "
+            status = "ok" if forced_whisper else "warn"
+            return status, f"{prefix}faster-whisper available; model={model_id}; cuda_devices={cuda}; cache present", paths
+        prefix = "" if forced_whisper else "TinyASR not found; fallback "
+        status = "warn"
+        return status, f"{prefix}faster-whisper available; model={model_id}; cache not found (will download/need cache)", paths
     except Exception as e:
-        return "fail", f"STT unavailable: {type(e).__name__}: {e}", []
+        return "fail", f"STT unavailable (TinyASR not found and faster-whisper failed): {type(e).__name__}: {e}", []
 
 
 def _check_planner(cfg: dict) -> tuple[str, str, list[str]]:

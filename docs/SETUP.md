@@ -50,10 +50,22 @@ scripts add their paths to `LD_LIBRARY_PATH`.
 
 ### Local STT (Persian/English)
 
-`voice/stt.py` uses `faster-whisper` with model `MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8`
-(Hugging Face: `https://huggingface.co/MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8`).
-It is downloaded automatically on first transcription to `~/.cache/huggingface/hub/`. CUDA is used when
-available, with CPU int8 fallback.
+`voice/stt.py` defaults to **Telegram TinyASR** (en-fa GGUF, ~39 MB) through the local `audio.cpp` CLI:
+
+```bash
+# expected defaults (override with env vars below)
+ls ~/.local/share/tinyasr/tinyasr-en-fa-q4_0.gguf
+ls ~/app/audio.cpp/build/bin/audiocpp_cli
+```
+
+TinyASR runs on CPU via `audiocpp_cli --task asr --family tinyasr --model <gguf> --language fa|en`
+(language must be explicit; `auto` maps to `fa`). It takes ~0.3–0.5 s per short utterance.
+
+If the CLI/model is missing or fails, the assistant falls back to **faster-whisper** with model
+`MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8` (Hugging Face:
+`https://huggingface.co/MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8`), downloaded on first use to
+`~/.cache/huggingface/hub/` (CUDA when available, CPU int8 fallback). Force the fallback with
+`STT_ENGINE=whisper`; override paths with `TINYASR_CLI` / `TINYASR_MODEL`.
 
 ### Local planner brain (qwen via Ollama)
 
@@ -87,8 +99,9 @@ machine. Choose the brain via panel chip `q`/`OC`, `planner.json`, or voice: «�
 
 `openwakeword` is installed by `uv sync` and ships pretrained ONNX models; no extra download is needed.
 Available models in the installed package: `hey_jarvis`, `alexa`, `hey_mycroft`, `timer`, `weather`.
-Default is `hey_jarvis` (phrase: “hey jarvis”). The daemon is `voice/wake_daemon.py`; it loads only the
-selected model on demand.
+Default is `hey_jarvis` (phrase: “hey jarvis”), threshold `0.40`, `patience_frames` `1` (tuned for
+accented pronunciation; raise them if you get false triggers). The daemon is `voice/wake_daemon.py`; it loads
+only the selected model on demand.
 
 ### Free-form computer-use agent (Skydive-style, no extra service)
 
@@ -223,6 +236,10 @@ Expected checks (12): `portal_daemon`, `atspi_bus`, `microphone`, `stt_model`, `
 | `PANEL_DEBUG=1` | Panel debug messages to stderr |
 | `VOICE_MICRO_LLAMA_SERVER`, `VOICE_MICRO_MODEL` | Optional micro-agent paths |
 | `STT_MODEL` | Override faster-whisper model id (default Persian turbo int8) |
+| `STT_ENGINE` / `VOICE_STT_ENGINE` | `auto` (default TinyASR), `tinyasr`, or `whisper` (force faster-whisper) |
+| `TINYASR_CLI` | Override `audiocpp_cli` path (default `~/app/audio.cpp/build/bin/audiocpp_cli`) |
+| `TINYASR_MODEL` | Override TinyASR GGUF path (default `~/.local/share/tinyasr/tinyasr-en-fa-q4_0.gguf`) |
+| `TINYASR_BACKEND` / `TINYASR_THREADS` / `TINYASR_TIMEOUT_S` | acoustic backend (`cpu`), CPU threads (`4`), timeout seconds (`60`) |
 
 ## 7. Uninstall / reset
 
